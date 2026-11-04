@@ -69,6 +69,13 @@ var (
 	ErrSRVMaxHostsWithReplicaSet = errors.New(
 		"srvMaxHosts cannot be a positive value if a replica set name is specified")
 
+	// ErrSRVAllowedHostsSuffixWithNonSRVURI is returned when the
+	// srvAllowedHostsSuffix option is specified with a non-SRV URI. SRV host
+	// validation only applies to SRV URIs.
+	ErrSRVAllowedHostsSuffixWithNonSRVURI = errors.New(
+		"srvAllowedHostsSuffix can only be used with an SRV URI",
+	)
+
 	// ErrSRVMaxHostsWithLoadBalanced is returned when srvMaxHosts > 0 is
 	// specified in a URI with loadBalanced=true.
 	ErrSRVMaxHostsWithLoadBalanced = errors.New(
@@ -78,10 +85,24 @@ var (
 // random is a package-global pseudo-random number generator.
 var random = randutil.NewLockedRand()
 
+// ParseOptions holds optional settings for Parse and ParseAndValidate.
+type ParseOptions struct {
+	// SRVAllowedHostsSuffix specifies the DNS hostname suffix used to verify
+	// resolved SRV host names. It is used only when the URI does not itself
+	// specify the "srvAllowedHostsSuffix" option.
+	SRVAllowedHostsSuffix *string
+}
+
 // ParseAndValidate parses the provided URI into a ConnString object.
 // It check that all values are valid.
 func ParseAndValidate(s string) (*ConnString, error) {
-	connStr, err := Parse(s)
+	return ParseAndValidateWithOptions(s, ParseOptions{})
+}
+
+// ParseAndValidateWithOptions parses the provided URI into a ConnString object,
+// applying the given options, and checks that all values are valid.
+func ParseAndValidateWithOptions(s string, opts ParseOptions) (*ConnString, error) {
+	connStr, err := ParseWithOptions(s, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +130,14 @@ var (
 // but does not check that all values are valid. Use `ConnString.Validate()`
 // to run the validation checks separately.
 func Parse(s string) (*ConnString, error) {
-	p := parser{dnsResolver: dns.DefaultResolver}
+	return ParseWithOptions(s, ParseOptions{})
+}
+
+// ParseWithOptions parses the provided URI into a ConnString object, applying the
+// given options, but does not check that all values are valid. Use
+// `ConnString.Validate()` to run the validation checks separately.
+func ParseWithOptions(s string, opts ParseOptions) (*ConnString, error) {
+	p := parser{dnsResolver: dns.DefaultResolver, parseOpts: opts}
 	connStr, err := p.parse(s)
 	if err != nil {
 		// err may quote a component of s, which may carry credentials.
@@ -192,6 +220,7 @@ type ConnString struct {
 	SocketTimeoutSet                        bool
 	SRVMaxHosts                             int
 	SRVServiceName                          string
+	SRVAllowedHostsSuffix                   string
 	SSL                                     bool
 	SSLSet                                  bool
 	SSLClientCertificateKeyFile             string
@@ -621,6 +650,16 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 				return fmt.Errorf("srvServiceName value must be between 1 and 62 characters")
 			}
 			u.SRVServiceName = value
+		case "srvallowedhostssuffix":
+			if u.Scheme != SchemeMongoDBSRV {
+				return fmt.Errorf("cannot specify srvAllowedHostsSuffix on non-SRV URI")
+			}
+
+			suffix, err := dns.NormalizeSRVAllowedHostsSuffix(value)
+			if err != nil {
+				return err
+			}
+			u.SRVAllowedHostsSuffix = suffix
 		case "ssl", "tls":
 			switch value {
 			case "true":
@@ -932,6 +971,7 @@ const (
 
 type parser struct {
 	dnsResolver *dns.Resolver
+	parseOpts   ParseOptions
 }
 
 func (p *parser) parse(original string) (*ConnString, error) {
@@ -1051,7 +1091,19 @@ func (p *parser) parse(original string) (*ConnString, error) {
 
 	// do SRV lookup if "mongodb+srv://"
 	if connStr.Scheme == SchemeMongoDBSRV && p.dnsResolver != nil {
-		parsedHosts, err := p.dnsResolver.ParseHosts(hosts, connStr.SRVServiceName, true)
+		if connStr.SRVAllowedHostsSuffix == "" && p.parseOpts.SRVAllowedHostsSuffix != nil {
+			suffix, err := dns.NormalizeSRVAllowedHostsSuffix(*p.parseOpts.SRVAllowedHostsSuffix)
+			if err != nil {
+				return nil, err
+			}
+			connStr.SRVAllowedHostsSuffix = suffix
+		}
+
+		parsedHosts, err := p.dnsResolver.ParseHosts(hosts, dns.ParseHostsOptions{
+			SRVServiceName:     connStr.SRVServiceName,
+			AllowedHostsSuffix: connStr.SRVAllowedHostsSuffix,
+			StopOnErr:          true,
+		})
 		if err != nil {
 			return connStr, err
 		}

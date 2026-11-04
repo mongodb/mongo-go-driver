@@ -34,6 +34,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/auth"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/wiremessage"
 )
 
@@ -308,6 +309,7 @@ type ClientOptions struct {
 	ServerSelectionTimeout            *time.Duration
 	SRVMaxHosts                       *int
 	SRVServiceName                    *string
+	SRVAllowedHostsSuffix             *string
 	Timeout                           *time.Duration
 	TLSConfig                         *tls.Config
 	WriteConcern                      *writeconcern.WriteConcern
@@ -351,7 +353,9 @@ func Client() *ClientOptions {
 }
 
 func setURIOpts(uri string, opts *ClientOptions) error {
-	connString, err := connstring.ParseAndValidate(uri)
+	connString, err := connstring.ParseAndValidateWithOptions(uri, connstring.ParseOptions{
+		SRVAllowedHostsSuffix: opts.SRVAllowedHostsSuffix,
+	})
 	if err != nil {
 		return err
 	}
@@ -488,6 +492,10 @@ func setURIOpts(uri string, opts *ClientOptions) error {
 
 	if connString.SRVServiceName != "" {
 		opts.SRVServiceName = &connString.SRVServiceName
+	}
+
+	if connString.SRVAllowedHostsSuffix != "" {
+		opts.SRVAllowedHostsSuffix = &connString.SRVAllowedHostsSuffix
 	}
 
 	if connString.SSL {
@@ -635,6 +643,19 @@ func (c *ClientOptions) Validate() error {
 		}
 		if c.LoadBalanced != nil && *c.LoadBalanced {
 			return connstring.ErrSRVMaxHostsWithLoadBalanced
+		}
+	}
+
+	if c.SRVAllowedHostsSuffix != nil {
+		if _, err := dns.NormalizeSRVAllowedHostsSuffix(*c.SRVAllowedHostsSuffix); err != nil {
+			return err
+		}
+	}
+
+	// srvAllowedHostsSuffix only has an effect on SRV resolution.
+	if c.SRVAllowedHostsSuffix != nil {
+		if c.connString == nil || c.connString.Scheme != connstring.SchemeMongoDBSRV {
+			return connstring.ErrSRVAllowedHostsSuffixWithNonSRVURI
 		}
 	}
 
@@ -1252,6 +1273,20 @@ func (c *ClientOptions) SetSRVMaxHosts(srvMaxHosts int) *ClientOptions {
 // URI option.
 func (c *ClientOptions) SetSRVServiceName(srvName string) *ClientOptions {
 	c.SRVServiceName = &srvName
+
+	return c
+}
+
+// SetSRVAllowedHostsSuffix specifies a DNS hostname suffix used to validate the
+// hosts returned by SRV lookup, replacing the domain name inferred from the SRV
+// hostname. This can also be set through the "srvAllowedHostsSuffix" URI
+// option. It cannot be used with a non-SRV URI. This function must be called
+// before ApplyURI for the suffix to apply during initial SRV discovery.
+//
+// WARNING: Modifying the default SRV domain name validation can create
+// vulnerabilities.
+func (c *ClientOptions) SetSRVAllowedHostsSuffix(suffix string) *ClientOptions {
+	c.SRVAllowedHostsSuffix = &suffix
 
 	return c
 }

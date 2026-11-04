@@ -359,6 +359,40 @@ func TestClientOptions(t *testing.T) {
 			})
 		}
 	})
+	t.Run("srvAllowedHostsSuffix validation", func(t *testing.T) {
+		srvURI := &connstring.ConnString{Scheme: connstring.SchemeMongoDBSRV}
+
+		t.Run("is accepted with an SRV URI and is not modified by Validate", func(t *testing.T) {
+			opts := Client().SetSRVAllowedHostsSuffix(".MongoDB.com.")
+			opts.connString = srvURI
+
+			require.NoError(t, opts.Validate())
+			require.Equal(t, ".MongoDB.com.", *opts.SRVAllowedHostsSuffix,
+				"expected Validate to leave the user-supplied value unchanged")
+		})
+		t.Run("is rejected with a non-SRV URI", func(t *testing.T) {
+			testCases := []struct {
+				name string
+				opts *ClientOptions
+			}{
+				{
+					"suffix set after the URI",
+					Client().ApplyURI("mongodb://localhost:27017").SetSRVAllowedHostsSuffix(".mongodb.com"),
+				},
+				{
+					"suffix set before the URI",
+					Client().SetSRVAllowedHostsSuffix(".mongodb.com").ApplyURI("mongodb://localhost:27017"),
+				},
+			}
+			for _, tc := range testCases {
+				t.Run(tc.name, func(t *testing.T) {
+					err := tc.opts.Validate()
+					require.Equal(t, connstring.ErrSRVAllowedHostsSuffixWithNonSRVURI, err,
+						"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixWithNonSRVURI, err)
+				})
+			}
+		})
+	})
 	t.Run("srvMaxHosts validation", func(t *testing.T) {
 		t.Parallel()
 

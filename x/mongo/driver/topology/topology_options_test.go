@@ -209,6 +209,15 @@ func TestTopologyNewConfig(t *testing.T) {
 	})
 }
 
+func TestNewConfigNormalizesSRVAllowedHostsSuffix(t *testing.T) {
+	cfg, err := NewConfig(options.Client().
+		ApplyURI("mongodb+srv://test1.test.build.10gen.cc").
+		SetSRVAllowedHostsSuffix(".BUILD.10Gen.cc."), nil)
+	require.NoError(t, err)
+	require.Equal(t, "build.10gen.cc", cfg.SRVAllowedHostsSuffix,
+		"expected the suffix to be normalized for SRV polling")
+}
+
 // Test that convertOIDCArgs exhaustively copies all fields of a driver.OIDCArgs
 // into an options.OIDCArgs.
 func TestConvertOIDCArgs(t *testing.T) {

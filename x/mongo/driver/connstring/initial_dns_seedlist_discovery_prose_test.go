@@ -12,12 +12,13 @@ import (
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/internal/assert"
+	"go.mongodb.org/mongo-driver/v2/internal/require"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 )
 
 func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 	newTestParser := func(record string) *parser {
-		return &parser{&dns.Resolver{
+		return &parser{dnsResolver: &dns.Resolver{
 			LookupSRV: func(_, _, _ string) (string, []*net.SRV, error) {
 				return "", []*net.SRV{
 					{
@@ -118,5 +119,19 @@ func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 				assert.ErrorContains(t, err, "domain suffix from SRV record not matched input domain")
 			})
 		}
+	})
+	t.Run("10. Accept a mixed case returned address with srvAllowedHostsSuffix", func(t *testing.T) {
+		cs, err := newTestParser("CLUSTER.MONGODB.COM.").
+			parse("mongodb+srv://blogs.mongodb.com/?srvAllowedHostsSuffix=.mongodb.com")
+		require.Nil(t, err, "expected no error, got %v", err)
+		require.Equal(t, []string{"cluster.mongodb.com:27017"}, cs.Hosts,
+			"expected the seedlist to contain the normalized host")
+	})
+	t.Run("12. Accept a reserved single label as srvAllowedHostsSuffix", func(t *testing.T) {
+		cs, err := newTestParser("db.cluster.localhost").
+			parse("mongodb+srv://cluster.localhost/?srvAllowedHostsSuffix=localhost")
+		require.Nil(t, err, "expected no error, got %v", err)
+		require.Equal(t, []string{"db.cluster.localhost:27017"}, cs.Hosts,
+			"expected the seedlist to contain the returned host")
 	})
 }
