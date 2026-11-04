@@ -393,6 +393,47 @@ func TestClientOptions(t *testing.T) {
 			}
 		})
 	})
+	t.Run("srvHostValidator validation", func(t *testing.T) {
+		validator := func(string) bool { return true }
+
+		t.Run("9. Throw when both srvAllowedHostsSuffix and srvHostValidator are configured (Validate)", func(t *testing.T) {
+			opts := Client().
+				SetSRVAllowedHostsSuffix(".mongodb.com").
+				SetSRVHostValidator(validator)
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err,
+				"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err)
+		})
+		t.Run("13. Throw when srvHostValidator is used with a non-SRV URI (Validate)", func(t *testing.T) {
+			opts := Client().
+				ApplyURI("mongodb://localhost:27017").
+				SetSRVHostValidator(validator)
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVHostValidatorWithNonSRVURI, err,
+				"expected %v, got %v", connstring.ErrSRVHostValidatorWithNonSRVURI, err)
+		})
+		t.Run("srvHostValidator is reported before the URI is parsed", func(t *testing.T) {
+			opts := Client().
+				SetSRVHostValidator(validator).
+				ApplyURI("mongodb://localhost:27017")
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVHostValidatorWithNonSRVURI, err,
+				"expected %v, got %v", connstring.ErrSRVHostValidatorWithNonSRVURI, err)
+		})
+		t.Run("srvAllowedHostsSuffix with srvHostValidator is reported before the URI is parsed", func(t *testing.T) {
+			opts := Client().
+				SetSRVAllowedHostsSuffix(".mongodb.com").
+				SetSRVHostValidator(validator).
+				ApplyURI("mongodb+srv://blogs.mongodb.com")
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err,
+				"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err)
+		})
+	})
 	t.Run("srvMaxHosts validation", func(t *testing.T) {
 		t.Parallel()
 

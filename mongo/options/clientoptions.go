@@ -310,6 +310,7 @@ type ClientOptions struct {
 	SRVMaxHosts                       *int
 	SRVServiceName                    *string
 	SRVAllowedHostsSuffix             *string
+	SRVHostValidator                  func(string) bool
 	Timeout                           *time.Duration
 	TLSConfig                         *tls.Config
 	WriteConcern                      *writeconcern.WriteConcern
@@ -353,8 +354,18 @@ func Client() *ClientOptions {
 }
 
 func setURIOpts(uri string, opts *ClientOptions) error {
+	if opts.SRVHostValidator != nil {
+		if opts.SRVAllowedHostsSuffix != nil {
+			return connstring.ErrSRVAllowedHostsSuffixWithHostValidator
+		}
+		if !strings.HasPrefix(uri, connstring.SchemeMongoDBSRV+"://") {
+			return connstring.ErrSRVHostValidatorWithNonSRVURI
+		}
+	}
+
 	connString, err := connstring.ParseAndValidateWithOptions(uri, connstring.ParseOptions{
 		SRVAllowedHostsSuffix: opts.SRVAllowedHostsSuffix,
+		SRVHostValidator:      opts.SRVHostValidator,
 	})
 	if err != nil {
 		return err
@@ -649,6 +660,17 @@ func (c *ClientOptions) Validate() error {
 	if c.SRVAllowedHostsSuffix != nil {
 		if _, err := dns.NormalizeSRVAllowedHostsSuffix(*c.SRVAllowedHostsSuffix); err != nil {
 			return err
+		}
+	}
+
+	// Validation for srvHostValidator.
+	if c.SRVHostValidator != nil {
+		if c.SRVAllowedHostsSuffix != nil {
+			return connstring.ErrSRVAllowedHostsSuffixWithHostValidator
+		}
+
+		if c.connString == nil || c.connString.Scheme != connstring.SchemeMongoDBSRV {
+			return connstring.ErrSRVHostValidatorWithNonSRVURI
 		}
 	}
 
@@ -1287,6 +1309,24 @@ func (c *ClientOptions) SetSRVServiceName(srvName string) *ClientOptions {
 // vulnerabilities.
 func (c *ClientOptions) SetSRVAllowedHostsSuffix(suffix string) *ClientOptions {
 	c.SRVAllowedHostsSuffix = &suffix
+
+	return c
+}
+
+// SetSRVHostValidator specifies a synchronous callback used to verify the hosts
+// returned by SRV lookup. The callback receives the resolved host name, after
+// normalization, and reports whether it is valid. It replaces the default
+// verification and cannot be used together with SetSRVAllowedHostsSuffix, nor
+// with a non-SRV URI. This function must be called before ApplyURI for the
+// validator to apply during initial SRV discovery.
+//
+// The callback is invoked while resolving the SRV records, so it should not
+// block.
+//
+// WARNING: Modifying the default SRV domain name validation can create
+// vulnerabilities.
+func (c *ClientOptions) SetSRVHostValidator(validator func(string) bool) *ClientOptions {
+	c.SRVHostValidator = validator
 
 	return c
 }

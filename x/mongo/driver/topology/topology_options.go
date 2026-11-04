@@ -47,6 +47,7 @@ type Config struct {
 	SRVMaxHosts            int
 	SRVServiceName         string
 	SRVAllowedHostsSuffix  string
+	SRVHostValidator       func(string) bool
 	LoadBalanced           bool
 	logger                 *logger.Logger
 }
@@ -249,6 +250,10 @@ func NewAuthenticatorConfig(authenticator driver.Authenticator, clientOpts ...Au
 			return nil, err
 		}
 		cfgp.SRVAllowedHostsSuffix = suffix
+	}
+
+	if opts.SRVHostValidator != nil {
+		cfgp.SRVHostValidator = opts.SRVHostValidator
 	}
 
 	if opts.SRVMaxHosts != nil {

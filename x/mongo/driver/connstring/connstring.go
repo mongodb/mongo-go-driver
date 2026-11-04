@@ -69,11 +69,24 @@ var (
 	ErrSRVMaxHostsWithReplicaSet = errors.New(
 		"srvMaxHosts cannot be a positive value if a replica set name is specified")
 
+	// ErrSRVAllowedHostsSuffixWithHostValidator is returned when both the
+	// srvAllowedHostsSuffix and the srvHostValidator options are specified. The
+	// two options are mutually exclusive.
+	ErrSRVAllowedHostsSuffixWithHostValidator = errors.New(
+		"srvAllowedHostsSuffix cannot be used with srvHostValidator")
+
 	// ErrSRVAllowedHostsSuffixWithNonSRVURI is returned when the
 	// srvAllowedHostsSuffix option is specified with a non-SRV URI. SRV host
 	// validation only applies to SRV URIs.
 	ErrSRVAllowedHostsSuffixWithNonSRVURI = errors.New(
 		"srvAllowedHostsSuffix can only be used with an SRV URI",
+	)
+
+	// ErrSRVHostValidatorWithNonSRVURI is returned when the srvHostValidator
+	// option is specified with a non-SRV URI. SRV host validation only applies to
+	// SRV URIs.
+	ErrSRVHostValidatorWithNonSRVURI = errors.New(
+		"srvHostValidator can only be used with an SRV URI",
 	)
 
 	// ErrSRVMaxHostsWithLoadBalanced is returned when srvMaxHosts > 0 is
@@ -91,6 +104,12 @@ type ParseOptions struct {
 	// resolved SRV host names. It is used only when the URI does not itself
 	// specify the "srvAllowedHostsSuffix" option.
 	SRVAllowedHostsSuffix *string
+
+	// SRVHostValidator replaces the default verification of resolved SRV host
+	// names with the given callback. It must not be set at the same time as
+	// SRVAllowedHostsSuffix, nor when the URI specifies the
+	// "srvAllowedHostsSuffix" option.
+	SRVHostValidator func(string) bool
 }
 
 // ParseAndValidate parses the provided URI into a ConnString object.
@@ -1066,6 +1085,10 @@ func (p *parser) parse(original string) (*ConnString, error) {
 		return nil, err
 	}
 
+	if connStr.Scheme != SchemeMongoDBSRV && p.parseOpts.SRVHostValidator != nil {
+		return nil, ErrSRVHostValidatorWithNonSRVURI
+	}
+
 	// grab connection arguments from TXT record and enable SSL if "mongodb+srv://"
 	var connectionArgsFromTXT []string
 	if connStr.Scheme == SchemeMongoDBSRV && p.dnsResolver != nil {
@@ -1099,9 +1122,14 @@ func (p *parser) parse(original string) (*ConnString, error) {
 			connStr.SRVAllowedHostsSuffix = suffix
 		}
 
+		if connStr.SRVAllowedHostsSuffix != "" && p.parseOpts.SRVHostValidator != nil {
+			return nil, ErrSRVAllowedHostsSuffixWithHostValidator
+		}
+
 		parsedHosts, err := p.dnsResolver.ParseHosts(hosts, dns.ParseHostsOptions{
 			SRVServiceName:     connStr.SRVServiceName,
 			AllowedHostsSuffix: connStr.SRVAllowedHostsSuffix,
+			HostValidator:      p.parseOpts.SRVHostValidator,
 			StopOnErr:          true,
 		})
 		if err != nil {

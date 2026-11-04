@@ -34,8 +34,9 @@ type Resolver struct {
 // DefaultResolver is a Resolver that uses the default Resolver from the net package.
 var DefaultResolver = &Resolver{net.LookupSRV, net.LookupTXT}
 
-// ParseHostsOptions holds the options for ParseHosts. If AllowedHostsSuffix is not
-// set, resolved host names are verified against the domain name derived from the query host.
+// ParseHostsOptions holds the options for ParseHosts. If neither AllowedHostsSuffix
+// nor HostValidator is set, resolved host names are verified against the domain name derived
+// from the query host.
 type ParseHostsOptions struct {
 	// SRVServiceName is the SRV service name to look up. It defaults to "mongodb" if empty.
 	SRVServiceName string
@@ -45,6 +46,10 @@ type ParseHostsOptions struct {
 	// It must be normalized with NormalizeSRVAllowedHostsSuffix and does not include
 	// a leading ".".
 	AllowedHostsSuffix string
+
+	// HostValidator replaces the default verification. A resolved host name is valid
+	// if the validator returns true. The validator receives the normalized host name.
+	HostValidator func(string) bool
 
 	// StopOnErr causes ParseHosts to return an error as soon as a resolved host name
 	// fails verification, rather than dropping that host name and continuing.
@@ -200,6 +205,13 @@ func isPublicSuffix(domain string) bool {
 }
 
 func validateSRVResult(recordFromSRV, inputHostName string, opts ParseHostsOptions) error {
+	if opts.HostValidator != nil {
+		if !opts.HostValidator(recordFromSRV) {
+			return fmt.Errorf("host %q was rejected by the srvHostValidator", recordFromSRV)
+		}
+		return nil
+	}
+
 	if opts.AllowedHostsSuffix != "" {
 		if !strings.HasSuffix(recordFromSRV, "."+opts.AllowedHostsSuffix) {
 			return fmt.Errorf("host %q is not a subdomain of srvAllowedHostsSuffix %q",

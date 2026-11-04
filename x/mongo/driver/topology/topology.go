@@ -777,6 +777,7 @@ func (t *Topology) pollSRVRecords(hosts string) {
 		parsedHosts, err := t.dnsResolver.ParseHosts(hosts, dns.ParseHostsOptions{
 			SRVServiceName:     t.cfg.SRVServiceName,
 			AllowedHostsSuffix: t.cfg.SRVAllowedHostsSuffix,
+			HostValidator:      t.cfg.SRVHostValidator,
 			StopOnErr:          false,
 		})
 		// DNS problem or no verified hosts returned
