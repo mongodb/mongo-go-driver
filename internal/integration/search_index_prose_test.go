@@ -87,7 +87,7 @@ func TestSearchIndexProse(t *testing.T) {
 		}
 		indexes, err := view.CreateMany(ctx, models)
 		require.NoError(mt, err, "failed to create index")
-		require.Equal(mt, len(indexes), 2, "expected 2 indexes")
+		require.Equal(mt, 2, len(indexes), "expected 2 indexes")
 		for _, model := range models {
 			args, err := mongoutil.NewOptions[options.SearchIndexesOptions](model.Options)
 			require.NoError(mt, err, "failed to construct options from builder")
@@ -253,7 +253,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 			doc, err := awaitSearchIndex(implicitCtx, mt, view, indexName, searchIndexQueryable())
 			require.NoError(mt, err, "failed to list")
-			assert.Equal(mt, doc.Lookup("type").StringValue(), "search")
+			assert.Equal(mt, "search", doc.Lookup("type").StringValue())
 
 			indexName = "test-search-index-case7-explicit"
 			opts = options.SearchIndexes().SetName(indexName).SetType("search")
@@ -269,7 +269,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 			doc, err = awaitSearchIndex(explicitCtx, mt, view, indexName, searchIndexQueryable())
 			require.NoError(mt, err, "failed to list")
-			assert.Equal(mt, doc.Lookup("type").StringValue(), "search")
+			assert.Equal(mt, "search", doc.Lookup("type").StringValue())
 
 			indexName = "test-search-index-case7-vector"
 			type vectorDefinitionField struct {
@@ -297,7 +297,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 			doc, err = awaitSearchIndex(vectorCtx, mt, view, indexName, searchIndexQueryable())
 			require.NoError(mt, err, "failed to list")
-			assert.Equal(mt, doc.Lookup("type").StringValue(), "vectorSearch")
+			assert.Equal(mt, "vectorSearch", doc.Lookup("type").StringValue())
 		})
 
 	case8CollName, err := uuid.New()
@@ -365,7 +365,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 				doc, err := awaitSearchIndex(ctx, mt, view, indexName, searchIndexQueryable())
 				require.NoError(mt, err, "failed to list")
-				require.Equal(mt, doc.Lookup("type").StringValue(), "search")
+				require.Equal(mt, "search", doc.Lookup("type").StringValue())
 			})
 		}
 	})
