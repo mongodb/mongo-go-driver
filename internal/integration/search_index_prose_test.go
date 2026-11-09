@@ -56,7 +56,7 @@ func TestSearchIndexProse(t *testing.T) {
 		require.NoError(mt, err, "failed to create index")
 		require.Equal(mt, searchName, index, "unmatched name")
 
-		awaitCtx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		awaitCtx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
 		var doc bson.Raw
@@ -138,7 +138,7 @@ func TestSearchIndexProse(t *testing.T) {
 			go func(opts *options.SearchIndexesOptionsBuilder) {
 				defer wg.Done()
 
-				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
 				defer cancel()
 
 				doc := getDocument(ctx, opts)
@@ -174,7 +174,7 @@ func TestSearchIndexProse(t *testing.T) {
 		require.NoError(mt, err, "failed to create index")
 		require.Equal(mt, searchName, index, "unmatched name")
 
-		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), timeout)
 		defer createOneCancel()
 		var doc bson.Raw
 		for doc == nil {
@@ -197,7 +197,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 		err = view.DropOne(ctx, searchName)
 		require.NoError(mt, err, "failed to drop index")
-		dropOneCtx, dropOneCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		dropOneCtx, dropOneCancel := context.WithTimeout(context.Background(), timeout)
 		defer dropOneCancel()
 		for {
 			cursor, err := view.List(dropOneCtx, opts)
@@ -229,7 +229,7 @@ func TestSearchIndexProse(t *testing.T) {
 		require.NoError(mt, err, "failed to create index")
 		require.Equal(mt, searchName, index, "unmatched name")
 
-		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), timeout)
 		defer createOneCancel()
 		var doc bson.Raw
 		for doc == nil {
@@ -253,7 +253,7 @@ func TestSearchIndexProse(t *testing.T) {
 		definition = bson.D{{"mappings", bson.D{{"dynamic", true}}}}
 		err = view.UpdateOne(ctx, searchName, definition)
 		require.NoError(mt, err, "failed to update index")
-		updateOneCtx, updateOneCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		updateOneCtx, updateOneCancel := context.WithTimeout(context.Background(), timeout)
 		defer updateOneCancel()
 		doc = nil
 		for doc == nil {
@@ -311,7 +311,7 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, searchName, index, "unmatched name")
-			awaitCtx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			awaitCtx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			var doc bson.Raw
 			for doc == nil {
@@ -357,7 +357,7 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
-			implicitCtx, implicitCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			implicitCtx, implicitCancel := context.WithTimeout(context.Background(), timeout)
 			defer implicitCancel()
 			var doc bson.Raw
 			for doc == nil {
@@ -387,7 +387,7 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
-			explicitCtx, explicitCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			explicitCtx, explicitCancel := context.WithTimeout(context.Background(), timeout)
 			defer explicitCancel()
 			doc = nil
 			for doc == nil {
@@ -430,7 +430,7 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
-			vectorCtx, vectorCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			vectorCtx, vectorCancel := context.WithTimeout(context.Background(), timeout)
 			defer vectorCancel()
 			doc = nil
 			for doc == nil {
@@ -513,7 +513,7 @@ func TestSearchIndexProse(t *testing.T) {
 				require.NoError(mt, err, "failed to create index")
 				require.Equal(mt, "default", indexName)
 
-				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
 				defer cancel()
 
 				var doc bson.Raw
