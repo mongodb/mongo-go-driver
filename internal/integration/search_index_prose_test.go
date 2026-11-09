@@ -10,7 +10,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sync"
 	"testing"
 	"time"
 
@@ -96,28 +95,20 @@ func TestSearchIndexProse(t *testing.T) {
 			require.Contains(mt, indexes, *args.Name)
 		}
 
-		var wg sync.WaitGroup
-		wg.Add(len(models))
-		for i := range models {
-			go func(opts *options.SearchIndexesOptionsBuilder) {
-				defer wg.Done()
+		for _, model := range models {
+			args, err := mongoutil.NewOptions[options.SearchIndexesOptions](model.Options)
+			require.NoError(mt, err, "failed to construct options from builder")
 
-				ctx, cancel := context.WithTimeout(context.Background(), timeout)
-				defer cancel()
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			doc, err := awaitSearchIndex(ctx, mt, view, *args.Name, searchIndexQueryable())
+			cancel()
+			require.NoError(mt, err, "failed to list")
 
-				args, err := mongoutil.NewOptions[options.SearchIndexesOptions](opts)
-				require.NoError(mt, err, "failed to construct options from builder")
+			assert.Equal(mt, *args.Name, doc.Lookup("name").StringValue(), "unmatched name")
 
-				doc, err := awaitSearchIndex(ctx, mt, view, *args.Name, searchIndexQueryable())
-				require.NoError(mt, err, "failed to list")
-
-				assert.Equal(mt, *args.Name, doc.Lookup("name").StringValue(), "unmatched name")
-
-				actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
-				assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
-			}(models[i].Options)
+			actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
+			assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 		}
-		wg.Wait()
 	})
 
 	mt.Run("case 3: Driver can successfully drop search indexes", func(mt *mtest.T) {
