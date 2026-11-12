@@ -1036,17 +1036,16 @@ func (p *parser) parse(original string) (*ConnString, error) {
 			parsedHosts = parsedHosts[:connStr.SRVMaxHosts]
 		}
 
-		var hosts []string
+		// Hosts returned by ParseHosts were normalized and validated, so they are
+		// used exactly as returned. Do not run them through sanitizeHost: its
+		// percent-decoding would turn a validated host into a different host.
 		for _, host := range parsedHosts {
-			host, err = sanitizeHost(host)
-			if err != nil {
-				return connStr, fmt.Errorf("invalid host %q: %w", host, err)
-			}
-			if host != "" {
-				hosts = append(hosts, host)
+			// ParseHosts always builds "host:port" from a uint16, so only port 0 is out of range.
+			if strings.HasSuffix(host, ":0") {
+				return connStr, fmt.Errorf("invalid host %q: port must be in the range [1, 65535]", host)
 			}
 		}
-		connStr.Hosts = hosts
+		connStr.Hosts = parsedHosts
 	}
 	if len(connStr.Hosts) == 0 {
 		return nil, fmt.Errorf("must have at least 1 host")

@@ -19,6 +19,7 @@ import (
 	"net"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // Resolver resolves DNS records.
@@ -93,21 +94,75 @@ func (r *Resolver) fetchSeedlistFromSRV(host string, srvName string, stopOnErr b
 		return nil, err
 	}
 
-	trimmedHost := strings.TrimSuffix(host, ".")
+	normalizedHost := normalizeHostname(host)
 
 	parsedHosts := make([]string, 0, len(addresses))
 	for _, address := range addresses {
-		trimmedAddressTarget := strings.TrimSuffix(address.Target, ".")
-		err := validateSRVResult(trimmedAddressTarget, trimmedHost)
+		normalizedTarget := normalizeHostname(address.Target)
+		err := validateSRVResult(normalizedTarget, normalizedHost)
+		if err == nil {
+			err = validateHostnameLabels(normalizedTarget)
+		}
 		if err != nil {
 			if stopOnErr {
 				return nil, err
 			}
 			continue
 		}
-		parsedHosts = append(parsedHosts, fmt.Sprintf("%s:%d", trimmedAddressTarget, address.Port))
+		// The normalized, validated target is used exactly as-is for the seed.
+		// It must not be percent-decoded or otherwise re-parsed later.
+		parsedHosts = append(parsedHosts, fmt.Sprintf("%s:%d", normalizedTarget, address.Port))
 	}
 	return parsedHosts, nil
+}
+
+// normalizeHostname strips a trailing "." and lowercases the hostname using
+// ASCII case folding.
+//
+// Hostnames containing non-ASCII characters are returned without case folding.
+// strings.ToLower applies Unicode case mapping, which can turn a non-ASCII
+// character into an ASCII one (e.g. KELVIN SIGN U+212A becomes "k"). That would
+// let a non-ASCII hostname pass validateHostnameLabels as a different, ASCII
+// hostname. Leaving it unchanged means validateHostnameLabels rejects it.
+func normalizeHostname(h string) string {
+	h = strings.TrimSuffix(h, ".")
+
+	// strings.ToLower uses Unicode case mapping, which can turn a non-ASCII
+	// character into an ASCII one. For example, KELVIN SIGN (U+212A) becomes k,
+	// so a non-ASCII target would come out as an ordinary ASCII hostname that
+	// passes the label check. Leaving those names unchanged means the label
+	// check rejects them, so they can never reach the seedlist.
+	if strings.ContainsFunc(h, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return h
+	}
+	return strings.ToLower(h)
+}
+
+// hostnameLabelChars is the set of characters allowed in a hostname label.
+const hostnameLabelChars = "abcdefghijklmnopqrstuvwxyz" +
+	"ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
+	"0123456789" +
+	"-_"
+
+// validateHostnameLabels enforces the SRV hostname label requirement: every
+// "." separated label MUST be non-empty and contain only ASCII letters, digits,
+// hyphen and underscore. An allowlist is used so that unforeseen delimiters
+// (such as "[", ",", "/", "%" or NUL) cannot cause a validated hostname to be
+// interpreted as a different host by later parsing.
+func validateHostnameLabels(h string) error {
+	for label := range strings.SplitSeq(h, ".") {
+		if label == "" {
+			return fmt.Errorf("server record %q contains an empty label", h)
+		}
+		// Invalid UTF-8 decodes to utf8.RuneError, which is not in the allowed
+		// set, so it is rejected too.
+		if i := strings.IndexFunc(label, func(r rune) bool {
+			return !strings.ContainsRune(hostnameLabelChars, r)
+		}); i >= 0 {
+			return fmt.Errorf("server record %q contains invalid character %q in label %q", h, label[i], label)
+		}
+	}
+	return nil
 }
 
 func validateSRVResult(recordFromSRV, inputHostName string) error {

@@ -1100,6 +1100,11 @@ var skipTests = map[string][]skipCase{
 				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-without_dot_fail.json",
 				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-without_dot_pass.json",
 				"TestURIOptionsSpec/srv-options.json/Non-SRV_URI_with_srvAllowedHostsSuffix",
+				// These stub fixtures expect an error, but without srvAllowedHostsSuffix
+				// support the unknown URI option would make them pass for the wrong reason.
+				"TestInitialDNSSeedlistDiscoverySpec/stub/srv-hostname-brackets-in-label-srvAllowedHostsSuffix.json",
+				"TestInitialDNSSeedlistDiscoverySpec/stub/srv-hostname-comma-in-label-srvAllowedHostsSuffix.json",
+				"TestInitialDNSSeedlistDiscoverySpec/stub/srv-hostname-other-domain-srvAllowedHostsSuffix.json",
 			},
 		},
 	},

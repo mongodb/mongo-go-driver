@@ -212,7 +212,14 @@ func TestPollSRVRecords(t *testing.T) {
 
 		topo, err := New(cfg)
 		require.NoError(t, err, "Could not create the topology: %v", err)
-		mockRes := newMockResolver([]*net.SRV{{"blah.bleh", 27019, 0, 0}, {"localhost.test.build.10gen.cc.", 27020, 0, 0}}, nil, false, false)
+		mockRes := newMockResolver([]*net.SRV{
+			{"blah.bleh", 27019, 0, 0},
+			{"localhost.test.build.10gen.cc.", 27020, 0, 0},
+			// These end in the SRV domain but fail the hostname label requirement, so they must not be added.
+			{"[localhost.test.build.10gen.cc].test.build.10gen.cc", 27021, 0, 0},
+			{"localhost.test.build.10gen.cc,x.test.build.10gen.cc", 27022, 0, 0},
+			{"evil%2Eattacker%2Ecom.test.build.10gen.cc", 27023, 0, 0},
+		}, nil, false, false)
 		topo.dnsResolver = &dns.Resolver{mockRes.LookupSRV, mockRes.LookupTXT}
 		topo.rescanSRVInterval = time.Millisecond * 5
 		err = topo.Connect()

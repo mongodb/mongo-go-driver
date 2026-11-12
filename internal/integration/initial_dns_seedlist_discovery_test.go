@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"net"
 	"os"
 	"path"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/internal/assert"
 	"go.mongodb.org/mongo-driver/v2/internal/integration/mtest"
+	"go.mongodb.org/mongo-driver/v2/internal/require"
 	"go.mongodb.org/mongo-driver/v2/internal/serverselector"
 	"go.mongodb.org/mongo-driver/v2/internal/spectest"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -27,10 +29,16 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/description"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 )
 
 var seedlistDiscoveryTestsBaseDir = spectest.Path("initial-dns-seedlist-discovery/tests")
+
+type seedlistSRVRecord struct {
+	Target string `bson:"target"`
+	Port   int32  `bson:"port"`
+}
 
 type seedlistTest struct {
 	URI      string   `bson:"uri"`
@@ -41,11 +49,20 @@ type seedlistTest struct {
 	Error    bool     `bson:"error"`
 	Options  bson.Raw `bson:"options"`
 	Ping     *bool    `bson:"ping"`
+
+	// SRVRecords is only set by the "stub" tests.
+	SRVRecords []seedlistSRVRecord `bson:"srvRecords"`
 }
 
 func TestInitialDNSSeedlistDiscoverySpec(t *testing.T) {
 	mt := mtest.New(t, noClientOpts)
 
+	// The stub tests stub the DNS resolver and don't need a cluster, so they run on every topology. They replace
+	// the process-wide resolver, so they must not run in parallel. The parallel subtests below don't start until
+	// this test function returns, so they can't observe the stubbed resolver.
+	mt.RunOpts("stub", mtest.NewOptions().Topologies(mtest.ReplicaSet).CreateClient(false), func(mt *mtest.T) {
+		runSeedlistDiscoveryDirectory(mt, "../../../../initial-dns-seedlist-discovery-stub/")
+	})
 	mt.RunOpts("replica set", mtest.NewOptions().Topologies(mtest.ReplicaSet).CreateClient(false), func(mt *mtest.T) {
 		mt.Parallel()
 
@@ -95,16 +112,7 @@ func runSeedlistDiscoveryTest(mt *mtest.T, file string) {
 		spectest.WithTopology(string(mtest.ClusterTopologyKind())),
 		spectest.WithServerVersion(mtest.ServerVersion()))
 
-	content, err := os.ReadFile(file)
-	assert.Nil(mt, err, "ReadFile error for %v: %v", file, err)
-
-	var test seedlistTest
-	vr, err := bson.NewExtJSONValueReader(bytes.NewReader(content), false)
-	assert.Nil(mt, err, "NewExtJSONValueReader error: %v", err)
-	dec := bson.NewDecoder(vr)
-	dec.SetRegistry(specTestRegistry)
-	err = dec.Decode(&test)
-	assert.Nil(mt, err, "decode error: %v", err)
+	test := decodeSeedlistTest(mt, file)
 
 	if runtime.GOOS == "windows" && strings.HasSuffix(file, "/two-txt-records.json") {
 		mt.Skip("skipping to avoid windows multiple TXT record lookup bug")
@@ -113,13 +121,27 @@ func runSeedlistDiscoveryTest(mt *mtest.T, file string) {
 		mt.Skip("skipping to avoid go1.11 problem with multiple strings in one TXT record")
 	}
 
+	if test.SRVRecords != nil {
+		records := make([]*net.SRV, 0, len(test.SRVRecords))
+		for _, r := range test.SRVRecords {
+			// The priority and weight of stubbed SRV records are always 0.
+			records = append(records, &net.SRV{Target: r.Target, Port: uint16(r.Port)})
+		}
+		setDefaultResolver(mt, &dns.Resolver{
+			LookupSRV: func(_, _, name string) (string, []*net.SRV, error) {
+				return name, records, nil
+			},
+			LookupTXT: func(string) ([]string, error) { return nil, nil },
+		})
+	}
+
 	cs, err := connstring.ParseAndValidate(test.URI)
 	if test.Error {
 		assert.NotNil(mt, err, "expected URI parsing error, got nil")
 		return
 	}
 
-	assert.Nil(mt, err, "ParseAndValidate error: %v", err)
+	require.Nil(mt, err, "ParseAndValidate error: %v", err)
 	assert.Equal(mt, connstring.SchemeMongoDBSRV, cs.Scheme,
 		"expected scheme %v, got %v", connstring.SchemeMongoDBSRV, cs.Scheme)
 
@@ -170,6 +192,33 @@ func runSeedlistDiscoveryTest(mt *mtest.T, file string) {
 	if ping := test.Ping; ping == nil || *ping {
 		runSeedlistDiscoveryPingTest(mt, opts)
 	}
+}
+
+// setDefaultResolver replaces dns.DefaultResolver for the duration of the test. Topologies copy the resolver pointer
+// when they're created, so replacing the variable (rather than one of its fields) doesn't affect topologies left
+// over from other tests. Tests that call it must not run in parallel with tests that parse SRV URIs.
+func setDefaultResolver(mt *mtest.T, r *dns.Resolver) {
+	mt.Helper()
+
+	orig := dns.DefaultResolver
+	dns.DefaultResolver = r
+	mt.Cleanup(func() { dns.DefaultResolver = orig })
+}
+
+func decodeSeedlistTest(mt *mtest.T, file string) seedlistTest {
+	mt.Helper()
+
+	content, err := os.ReadFile(file)
+	assert.Nil(mt, err, "ReadFile error for %v: %v", file, err)
+
+	var test seedlistTest
+	vr, err := bson.NewExtJSONValueReader(bytes.NewReader(content), false)
+	assert.Nil(mt, err, "NewExtJSONValueReader error: %v", err)
+	dec := bson.NewDecoder(vr)
+	dec.SetRegistry(specTestRegistry)
+	err = dec.Decode(&test)
+	assert.Nil(mt, err, "decode error: %v", err)
+	return test
 }
 
 func buildSet(list []string) map[string]struct{} {
