@@ -19,7 +19,8 @@ import (
 	"net"
 	"runtime"
 	"strings"
-	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 // Resolver resolves DNS records.
@@ -94,12 +95,17 @@ func (r *Resolver) fetchSeedlistFromSRV(host string, srvName string, stopOnErr b
 		return nil, err
 	}
 
-	normalizedHost := normalizeHostname(host)
+	normalizedHost, err := normalizeHostname(host)
+	if err != nil {
+		return nil, fmt.Errorf("invalid SRV hostname %q: %w", host, err)
+	}
 
 	parsedHosts := make([]string, 0, len(addresses))
 	for _, address := range addresses {
-		normalizedTarget := normalizeHostname(address.Target)
-		err := validateSRVResult(normalizedTarget, normalizedHost)
+		normalizedTarget, err := normalizeHostname(address.Target)
+		if err == nil {
+			err = validateSRVResult(normalizedTarget, normalizedHost)
+		}
 		if err == nil {
 			err = validateHostnameLabels(normalizedTarget)
 		}
@@ -116,26 +122,50 @@ func (r *Resolver) fetchSeedlistFromSRV(host string, srvName string, stopOnErr b
 	return parsedHosts, nil
 }
 
-// normalizeHostname strips a trailing "." and lowercases the hostname using
-// ASCII case folding.
+// idnaProfile converts hostnames to their A-label (Punycode) form. It uses
+// UTS #46 non-transitional processing with the mapping used for lookups, like
+// idna.Lookup, except for two checks that would reject hostnames the hostname
+// label requirement allows:
 //
-// Hostnames containing non-ASCII characters are returned without case folding.
-// strings.ToLower applies Unicode case mapping, which can turn a non-ASCII
-// character into an ASCII one (e.g. KELVIN SIGN U+212A becomes "k"). That would
-// let a non-ASCII hostname pass validateHostnameLabels as a different, ASCII
-// hostname. Leaving it unchanged means validateHostnameLabels rejects it.
-func normalizeHostname(h string) string {
+//   - StrictDomainName (the UTS #46 UseSTD3ASCIIRules flag) rejects "_", which
+//     the label requirement allows. Turning it off also lets other disallowed
+//     ASCII characters (such as "[" or ",") through, either as-is or as the
+//     result of mapping a lookalike such as U+FF3B FULLWIDTH LEFT SQUARE
+//     BRACKET, so validateHostnameLabels rejects them with a single error.
+//   - CheckHyphens rejects leading and trailing hyphens and "--" in the third
+//     and fourth positions. The label requirement deliberately applies no
+//     hyphen rules.
+//
+// VerifyDNSLength is left off (the default), so empty labels and long names
+// are left to validateHostnameLabels, which applies no length limits.
+var idnaProfile = idna.New(
+	idna.MapForLookup(),
+	idna.BidiRule(),
+	idna.Transitional(false),
+	idna.StrictDomainName(false),
+	idna.CheckHyphens(false),
+)
+
+// normalizeHostname normalizes a hostname before SRV validation, as required by
+// the Initial DNS Seedlist Discovery spec:
+//
+//  1. A single trailing "." is stripped, if there is one.
+//  2. The hostname is converted to its A-label (Punycode) form.
+//  3. The hostname is lowercased using ASCII case folding.
+//
+// It returns an error if the hostname can't be converted to an A-label.
+func normalizeHostname(h string) (string, error) {
 	h = strings.TrimSuffix(h, ".")
 
-	// strings.ToLower uses Unicode case mapping, which can turn a non-ASCII
-	// character into an ASCII one. For example, KELVIN SIGN (U+212A) becomes k,
-	// so a non-ASCII target would come out as an ordinary ASCII hostname that
-	// passes the label check. Leaving those names unchanged means the label
-	// check rejects them, so they can never reach the seedlist.
-	if strings.ContainsFunc(h, func(r rune) bool { return r >= utf8.RuneSelf }) {
-		return h
+	aLabel, err := idnaProfile.ToASCII(h)
+	if err != nil {
+		return "", fmt.Errorf("error converting %q to A-label form: %w", h, err)
 	}
-	return strings.ToLower(h)
+
+	// ToASCII returns only ASCII characters, and UTS #46 mapping already
+	// lowercases them. strings.ToLower makes the ASCII case folding of step 3
+	// explicit, and on ASCII input it is exactly ASCII case folding.
+	return strings.ToLower(aLabel), nil
 }
 
 // hostnameLabelChars is the set of characters allowed in a hostname label.

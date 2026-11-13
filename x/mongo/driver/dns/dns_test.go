@@ -70,9 +70,10 @@ func TestNormalizeHostname(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		in   string
-		want string
+		name    string
+		in      string
+		want    string
+		wantErr bool
 	}{
 		{name: "already normalized", in: "host.example.com", want: "host.example.com"},
 		{name: "trailing dot", in: "host.example.com.", want: "host.example.com"},
@@ -81,16 +82,49 @@ func TestNormalizeHostname(t *testing.T) {
 		// Only a single trailing dot is stripped; the remaining empty label is
 		// rejected by validateHostnameLabels.
 		{name: "two trailing dots", in: "host.example.com..", want: "host.example.com."},
-		// Non-ASCII hostnames are not case folded, so Unicode case mapping can't
-		// turn them into ASCII (KELVIN SIGN U+212A lowercases to "k").
-		{name: "kelvin sign", in: "Kevil.example.com", want: "Kevil.example.com"},
-		{name: "non-ascii uppercase", in: "BÜCHER.example.com", want: "BÜCHER.example.com"},
+		{name: "underscore is preserved", in: "test_1.cluster_1.example.com", want: "test_1.cluster_1.example.com"},
+		// The label requirement applies no hyphen rules, so conversion must not
+		// either.
+		{name: "leading and trailing hyphens", in: "-a-.example.com", want: "-a-.example.com"},
+		{name: "double hyphen", in: "ab--c.example.com", want: "ab--c.example.com"},
+
+		// Step 2: conversion to A-label (Punycode) form.
+		{name: "A-label is unchanged", in: "xn--bcher-kva.example.com", want: "xn--bcher-kva.example.com"},
+		{name: "U-label", in: "bücher.example.com", want: "xn--bcher-kva.example.com"},
+		{name: "U-label uppercase", in: "BÜCHER.example.com", want: "xn--bcher-kva.example.com"},
+		{name: "U-label and trailing dot", in: "bücher.example.com.", want: "xn--bcher-kva.example.com"},
+		{name: "CJK U-label", in: "日本語.example.com", want: "xn--wgv71a119e.example.com"},
+		// UTS #46 maps some non-ASCII characters to ASCII. The result is then
+		// checked by validateHostnameLabels like any other hostname.
+		{name: "kelvin sign maps to k", in: "Kevil.example.com", want: "kevil.example.com"},
+		{name: "fullwidth comma maps to comma", in: "evil.attacker.com，x.example.com", want: "evil.attacker.com,x.example.com"},
+		{
+			name: "fullwidth brackets map to brackets",
+			in:   "［evil.attacker.com］.example.com",
+			want: "[evil.attacker.com].example.com",
+		},
+		{name: "ideographic full stop maps to dot", in: "a。。example.com", want: "a..example.com"},
+		// Disallowed ASCII characters are passed through so that
+		// validateHostnameLabels rejects them.
+		{name: "ASCII delimiters are unchanged", in: "[evil.attacker.com],x.example.com", want: "[evil.attacker.com],x.example.com"},
+
+		// Hostnames that can't be converted to an A-label are rejected.
+		{name: "invalid UTF-8", in: "evil\xff.example.com", wantErr: true},
+		{name: "malformed A-label", in: "xn--a.example.com", wantErr: true},
+		{name: "zero width joiner without context", in: "a\u200db.example.com", wantErr: true},
+		{name: "bidi rule violation", in: "\u0627a.example.com", wantErr: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tc.want, normalizeHostname(tc.in), "normalizeHostname(%q)", tc.in)
+			got, err := normalizeHostname(tc.in)
+			if tc.wantErr {
+				assert.Error(t, err, "normalizeHostname(%q) = %q, want an error", tc.in, got)
+				return
+			}
+			assert.NoError(t, err, "normalizeHostname(%q)", tc.in)
+			assert.Equal(t, tc.want, got, "normalizeHostname(%q)", tc.in)
 		})
 	}
 }
