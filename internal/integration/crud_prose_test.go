@@ -1104,7 +1104,7 @@ func TestCRUDProse_17_database_collection_name_validation(t *testing.T) {
 // top-level error.
 func TestClientBulkWriteProse_Case22_TopLevelErrorHaltsBatches(t *testing.T) {
 	// This test must only be run on 8.0+ servers.
-	mtOpts := mtest.NewOptions().MinServerVersion("8.0").ClientType(mtest.Pinned)
+	mtOpts := mtest.NewOptions().MinServerVersion("8.0").ClientType(mtest.Pinned).AllowFailPointsOnSharded()
 
 	// 1. Construct a MongoClient (referred to as client) with command monitoring
 	//    enabled to observe CommandStartedEvents.
