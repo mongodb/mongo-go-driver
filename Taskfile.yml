@@ -96,7 +96,7 @@ tasks:
   setup-test: bash etc/setup-test.sh
   setup-encryption: bash etc/setup-encryption.sh
   evg-test:
-    - go test -exec "env PKG_CONFIG_PATH=${PKG_CONFIG_PATH} LD_LIBRARY_PATH=${LD_LIBRARY_PATH} DYLD_LIBRARY_PATH=$MACOS_LIBRARY_PATH}" ${BUILD_TAGS} -v -timeout {{.TEST_TIMEOUT}}s -p 1 ./... >> test.suite
+    - go run ./internal/cmd/testevg -timeout {{.TEST_TIMEOUT}}s
   evg-test-enterprise-auth:
     - go run -tags gssapi ./internal/cmd/testentauth/main.go
   evg-test-oidc-auth:
