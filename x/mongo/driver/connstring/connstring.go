@@ -92,46 +92,301 @@ func ParseAndValidate(s string) (*ConnString, error) {
 	return connStr, nil
 }
 
+// Errors returned by Parse. A returned error wraps one of these, possibly with
+// a fixed description of the failure, so use errors.Is to match it. No error
+// returned by Parse includes any part of the connection string.
 var (
-	// ErrInvalidOption reports that a URI option failed to parse.
+	// ErrInvalidOption reports that a URI option failed to parse. The message
+	// may name a known option by its canonical spelling and describe the
+	// failure; it never includes an option value or an unknown option key.
 	ErrInvalidOption = errors.New("error parsing uri: invalid option")
 
 	// ErrInvalidPercentEncoding reports that the URI contains an invalid
-	// percent-encoding sequence.
+	// percent-encoding sequence. The message may name the component that
+	// contains it.
 	ErrInvalidPercentEncoding = errors.New("error parsing uri: invalid percent-encoding")
 
-	// ErrInvalidConnString reports that the URI failed to parse for any other
-	// reason.
+	// ErrInvalidConnString reports that the URI is malformed. The message may
+	// describe the malformation. It is also returned, without a description, for
+	// any failure that Parse does not otherwise classify.
 	ErrInvalidConnString = errors.New("error parsing uri: invalid connection string")
 )
 
 // Parse parses the provided URI into a ConnString object
 // but does not check that all values are valid. Use `ConnString.Validate()`
 // to run the validation checks separately.
+//
+// For a "mongodb+srv" URI, Parse also looks up the SRV and TXT records of the
+// host. A failed SRV lookup is reported as an error that wraps a
+// *net.DNSError with its Name cleared, and does not wrap ErrInvalidConnString.
+// An invalid SRV or TXT record is reported as an error that wraps one of the
+// errors defined in the dns package.
 func Parse(s string) (*ConnString, error) {
-	p := parser{dnsResolver: dns.DefaultResolver}
-	connStr, err := p.parse(s)
-	if err != nil {
-		// err may quote a component of s, which may carry credentials.
-		var optErr optionError
-		var escapeErr url.EscapeError
-		switch {
-		case errors.As(err, &optErr):
-			return nil, ErrInvalidOption
-		case errors.As(err, &escapeErr):
-			return nil, ErrInvalidPercentEncoding
-		default:
-			return nil, ErrInvalidConnString
-		}
-	}
-	return connStr, err
+	return parseWithResolver(dns.DefaultResolver, s)
 }
 
-// optionError marks a failure to parse a URI option. Parse replaces it with a
-// static message so that the option key or argument is never reported.
-type optionError struct{}
+func parseWithResolver(resolver *dns.Resolver, s string) (*ConnString, error) {
+	p := parser{dnsResolver: resolver}
+	connStr, err := p.parse(s)
+	if err != nil {
+		return nil, sanitizeParseError(err)
+	}
+	return connStr, nil
+}
 
-func (optionError) Error() string { return "invalid option" }
+// sanitizeParseError converts an error from parser.parse into one that is safe
+// to report. The error from parser.parse may quote a component of the
+// connection string, which may carry credentials, so its message is never
+// used. Each case builds its message from fixed text, the canonical names in
+// reportableOptionKeys, the errors defined in the dns package, or resolver
+// output that cannot contain connection string text. An error that matches no
+// case is reported as ErrInvalidConnString.
+func sanitizeParseError(err error) error {
+	var (
+		dnsErr    *net.DNSError
+		optErr    optionError
+		encErr    encodingError
+		parseErr  parseError
+		escapeErr url.EscapeError
+	)
+	srvHostErr := firstMatch(err, dns.ErrSRVHostCount, dns.ErrSRVPort)
+	dnsRecordErr := firstMatch(err,
+		dns.ErrSRVDomainLevels,
+		dns.ErrSRVDomainMismatch,
+		dns.ErrMultipleTXTRecords,
+		dns.ErrInvalidTXTRecord,
+		dns.ErrTXTOptionNotAllowed)
+
+	switch {
+	case errors.As(err, &dnsErr):
+		return newDNSLookupError(dnsErr)
+	case srvHostErr != nil:
+		return fmt.Errorf("%w: %w", ErrInvalidConnString, srvHostErr)
+	case dnsRecordErr != nil:
+		return fmt.Errorf("error parsing uri: %w", dnsRecordErr)
+	case errors.As(err, &optErr):
+		return optErr.sanitized()
+	case errors.As(err, &encErr):
+		return fmt.Errorf("%w in %s", ErrInvalidPercentEncoding, encErr.component)
+	case errors.As(err, &parseErr):
+		return fmt.Errorf("%w: %s", ErrInvalidConnString, parseErr.reason)
+	case errors.As(err, &escapeErr):
+		return ErrInvalidPercentEncoding
+	default:
+		return ErrInvalidConnString
+	}
+}
+
+// firstMatch returns the first of targets that err matches, or nil.
+func firstMatch(err error, targets ...error) error {
+	for _, target := range targets {
+		if errors.Is(err, target) {
+			return target
+		}
+	}
+	return nil
+}
+
+// dnsLookupError reports a failed SRV lookup without the queried name.
+type dnsLookupError struct {
+	// err holds only the fields of the resolver's *net.DNSError that cannot
+	// contain connection string text.
+	err    *net.DNSError
+	docURL string
+}
+
+func newDNSLookupError(dnsErr *net.DNSError) *dnsLookupError {
+	docURL, _ := dns.IsUnmarshalDNSMessageError(dnsErr)
+	return &dnsLookupError{
+		err: &net.DNSError{
+			Err:         dnsErr.Err,
+			Server:      dnsErr.Server,
+			IsTimeout:   dnsErr.IsTimeout,
+			IsTemporary: dnsErr.IsTemporary,
+			IsNotFound:  dnsErr.IsNotFound,
+		},
+		docURL: docURL,
+	}
+}
+
+func (e *dnsLookupError) Error() string {
+	var b strings.Builder
+	b.WriteString("error parsing uri: SRV lookup failed")
+	if e.err.Server != "" {
+		b.WriteString(" on ")
+		b.WriteString(e.err.Server)
+	}
+	b.WriteString(": ")
+	b.WriteString(e.err.Err)
+	if e.docURL != "" {
+		b.WriteString(" (see ")
+		b.WriteString(e.docURL)
+		b.WriteString(")")
+	}
+	return b.String()
+}
+
+func (e *dnsLookupError) Unwrap() error { return e.err }
+
+// hostSyntaxReasons maps the net.AddrError reasons that net.SplitHostPort
+// reports to the corresponding parse failure description.
+var hostSyntaxReasons = map[string]string{
+	"missing ']' in address":     "invalid host: missing ']' in address",
+	"too many colons in address": "invalid host: too many colons in address",
+	"unexpected '[' in address":  "invalid host: unexpected '[' in address",
+	"unexpected ']' in address":  "invalid host: unexpected ']' in address",
+}
+
+// parseError reports that a connection string is malformed.
+type parseError struct {
+	// reason describes the failure. Parse reports it verbatim, so it must be
+	// a string literal or a hostSyntaxReasons value, never built from the
+	// connection string.
+	reason string
+}
+
+func (e parseError) Error() string { return e.reason }
+
+// encodingError reports an invalid percent-encoding sequence in a component of
+// a connection string.
+type encodingError struct {
+	// component names the part of the connection string that is invalid, such
+	// as "username" or "host". Parse reports it verbatim, so it must be a
+	// string literal, never built from the connection string.
+	component string
+}
+
+func (e encodingError) Error() string { return "invalid percent-encoding in " + e.component }
+
+// optionError reports that a URI option failed to parse.
+type optionError struct {
+	// key is the lowercased option key as given in the connection string, or
+	// "" if it could not be determined. It may be unknown or sensitive, so it
+	// is reported only through reportableOptionKeys.
+	key string
+
+	// reason describes the failure. Parse reports it verbatim, so it must be
+	// a string literal, never built from the connection string.
+	reason string
+}
+
+func (e optionError) Error() string {
+	if e.reason == "" {
+		return "invalid option"
+	}
+	return "invalid option: " + e.reason
+}
+
+// sanitized returns the error Parse reports for e.
+func (e optionError) sanitized() error {
+	name, named := reportableOptionKeys[e.key]
+	switch {
+	case e.reason == "" && !named:
+		return ErrInvalidOption
+	case e.reason == "":
+		return fmt.Errorf("%w %q", ErrInvalidOption, name)
+	case !named:
+		return fmt.Errorf("%w: %s", ErrInvalidOption, e.reason)
+	default:
+		return fmt.Errorf("%w %q: %s", ErrInvalidOption, name, e.reason)
+	}
+}
+
+// asOptionError returns err if it is an optionError, and an optionError for an
+// unidentified option otherwise.
+func asOptionError(err error) error {
+	var optErr optionError
+	if errors.As(err, &optErr) {
+		return optErr
+	}
+	return optionError{}
+}
+
+// reportableOptionKeys maps the lowercased key of each URI option that a
+// diagnostic may name to its canonical spelling.
+//
+// A key that is not listed is treated as sensitive and is never reported. When
+// adding a URI option, list its keys here only once it is certain that the key
+// itself discloses nothing. An option's value is never reported either way.
+var reportableOptionKeys = map[string]string{
+	"appname":                              "appName",
+	"authmechanism":                        "authMechanism",
+	"authmechanismproperties":              "authMechanismProperties",
+	"authsource":                           "authSource",
+	"compressors":                          "compressors",
+	"connect":                              "connect",
+	"connecttimeoutms":                     "connectTimeoutMS",
+	"directconnection":                     "directConnection",
+	"enableoverloadretargeting":            "enableOverloadRetargeting",
+	"heartbeatfrequencyms":                 "heartbeatFrequencyMS",
+	"heartbeatintervalms":                  "heartbeatIntervalMS",
+	"journal":                              "journal",
+	"loadbalanced":                         "loadBalanced",
+	"localthresholdms":                     "localThresholdMS",
+	"maxadaptiveretries":                   "maxAdaptiveRetries",
+	"maxconnecting":                        "maxConnecting",
+	"maxidletimems":                        "maxIdleTimeMS",
+	"maxpoolsize":                          "maxPoolSize",
+	"maxstaleness":                         "maxStaleness",
+	"maxstalenessseconds":                  "maxStalenessSeconds",
+	"minpoolsize":                          "minPoolSize",
+	"readconcernlevel":                     "readConcernLevel",
+	"readpreference":                       "readPreference",
+	"readpreferencetags":                   "readPreferenceTags",
+	"replicaset":                           "replicaSet",
+	"retryreads":                           "retryReads",
+	"retrywrites":                          "retryWrites",
+	"servermonitoringmode":                 "serverMonitoringMode",
+	"serverselectiontimeoutms":             "serverSelectionTimeoutMS",
+	"sockettimeoutms":                      "socketTimeoutMS",
+	"srvmaxhosts":                          "srvMaxHosts",
+	"srvservicename":                       "srvServiceName",
+	"ssl":                                  "ssl",
+	"sslcertificateauthorityfile":          "sslCertificateAuthorityFile",
+	"sslclientcertificatekeyfile":          "sslClientCertificateKeyFile",
+	"sslclientcertificatekeypassword":      "sslClientCertificateKeyPassword",
+	"sslinsecure":                          "sslInsecure",
+	"timeoutms":                            "timeoutMS",
+	"tls":                                  "tls",
+	"tlscafile":                            "tlsCAFile",
+	"tlscertificatefile":                   "tlsCertificateFile",
+	"tlscertificatekeyfile":                "tlsCertificateKeyFile",
+	"tlscertificatekeyfilepassword":        "tlsCertificateKeyFilePassword",
+	"tlsdisablecertificaterevocationcheck": "tlsDisableCertificateRevocationCheck",
+	"tlsdisableocspendpointcheck":          "tlsDisableOCSPEndpointCheck",
+	"tlsinsecure":                          "tlsInsecure",
+	"tlsprivatekeyfile":                    "tlsPrivateKeyFile",
+	"w":                                    "w",
+	"zlibcompressionlevel":                 "zlibCompressionLevel",
+	"zstdcompressionlevel":                 "zstdCompressionLevel",
+}
+
+// reportableAuthMechanismProperties lists the authMechanismProperties keys that
+// a diagnostic may name. A key that is not listed is treated as sensitive and
+// is never reported.
+//
+// The list is intentionally flat, listing all reportable auth mechanism
+// properties for any auth mechanism. As a result, a reportable auth mechanism
+// property is not necessarily valid. For example, "ALLOWED_HOSTS" for auth
+// mechanism "MONGODB-AWS" is reportable but not valid.
+var reportableAuthMechanismProperties = map[string]struct{}{
+	"ALLOWED_HOSTS":          {},
+	"AWS_SESSION_TOKEN":      {},
+	"CANONICALIZE_HOST_NAME": {},
+	"ENVIRONMENT":            {},
+	"SERVICE_HOST":           {},
+	"SERVICE_NAME":           {},
+	"SERVICE_REALM":          {},
+	"TOKEN_RESOURCE":         {},
+}
+
+// IsReportableAuthMechanismProperty reports whether name is an
+// authMechanismProperties key known to the driver, which a diagnostic may
+// therefore name. A diagnostic must never include the value of a property.
+func IsReportableAuthMechanismProperty(name string) bool {
+	_, ok := reportableAuthMechanismProperties[name]
+	return ok
+}
 
 // ConnString represents a connection string to mongodb.
 type ConnString struct {
@@ -306,7 +561,7 @@ func (u *ConnString) setDefaultAuthParams(dbName string) error {
 	// We do this check here rather than in validateAuth because this function is called as part of parsing and sets
 	// the value of AuthSource if authentication is enabled.
 	if u.AuthSourceSet && u.AuthSource == "" {
-		return errors.New("authSource must be non-empty when supplied in a URI")
+		return optionError{key: "authsource", reason: "must not be empty"}
 	}
 
 	switch strings.ToLower(u.AuthMechanism) {
@@ -330,7 +585,7 @@ func (u *ConnString) setDefaultAuthParams(dbName string) error {
 		if u.AuthSource == "" {
 			u.AuthSource = "$external"
 		} else if u.AuthSource != "$external" {
-			return fmt.Errorf("auth source must be $external")
+			return optionError{key: "authsource", reason: `must be "$external" for the specified auth mechanism`}
 		}
 	case "scram-sha-1":
 		fallthrough
@@ -350,7 +605,7 @@ func (u *ConnString) setDefaultAuthParams(dbName string) error {
 			}
 		}
 	default:
-		return fmt.Errorf("invalid auth mechanism")
+		return optionError{key: "authmechanism", reason: "unsupported auth mechanism"}
 	}
 	return nil
 }
@@ -360,20 +615,23 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 	for _, pair := range connectionArgPairs {
 		kv := strings.SplitN(pair, "=", 2)
 		if len(kv) != 2 || kv[0] == "" {
-			return fmt.Errorf("invalid option")
+			if len(kv) != 2 {
+				return optionError{reason: "must be a key=value pair"}
+			}
+			return optionError{reason: "key must not be empty"}
 		}
 
 		key, err := url.QueryUnescape(kv[0])
 		if err != nil {
-			return fmt.Errorf("invalid option key %q: %w", kv[0], err)
+			return optionError{reason: "invalid percent-encoding in key"}
 		}
+		lowerKey := strings.ToLower(key)
 
 		value, err := url.QueryUnescape(kv[1])
 		if err != nil {
-			return fmt.Errorf("invalid option value %q: %w", kv[1], err)
+			return optionError{key: lowerKey, reason: "invalid percent-encoding in value"}
 		}
 
-		lowerKey := strings.ToLower(key)
 		switch lowerKey {
 		case "appname":
 			u.AppName = value
@@ -385,7 +643,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			for _, pair := range pairs {
 				kv := strings.SplitN(pair, ":", 2)
 				if len(kv) != 2 || kv[0] == "" {
-					return fmt.Errorf("invalid authMechanism property")
+					return optionError{key: lowerKey, reason: "each property must be a KEY:value pair"}
 				}
 				u.AuthMechanismProperties[kv[0]] = kv[1]
 			}
@@ -396,7 +654,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 		case "compressors":
 			compressors := strings.Split(value, ",")
 			if len(compressors) < 1 {
-				return fmt.Errorf("must have at least 1 compressor")
+				return optionError{key: lowerKey, reason: "must have at least 1 compressor"}
 			}
 			u.Compressors = compressors
 		case "connect":
@@ -405,12 +663,12 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "direct":
 				u.Connect = SingleConnect
 			default:
-				return fmt.Errorf("invalid 'connect' value: %q", value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			if u.DirectConnectionSet {
 				expectedValue := u.Connect == SingleConnect // directConnection should be true if connect=direct
 				if u.DirectConnection != expectedValue {
-					return fmt.Errorf("options connect=%q and directConnection=%v conflict", value, u.DirectConnection)
+					return optionError{key: lowerKey, reason: `conflicts with "directConnection"`}
 				}
 			}
 
@@ -421,7 +679,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 				u.DirectConnection = true
 			case "false":
 			default:
-				return fmt.Errorf("invalid 'directConnection' value: %q", value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			if u.ConnectSet {
@@ -431,21 +689,21 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 				}
 
 				if u.Connect != expectedValue {
-					return fmt.Errorf("options connect=%q and directConnection=%q conflict", u.Connect, value)
+					return optionError{key: lowerKey, reason: `conflicts with "connect"`}
 				}
 			}
 			u.DirectConnectionSet = true
 		case "connecttimeoutms":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.ConnectTimeout = time.Duration(n) * time.Millisecond
 			u.ConnectTimeoutSet = true
 		case "heartbeatintervalms", "heartbeatfrequencyms":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.HeartbeatInterval = time.Duration(n) * time.Millisecond
 			u.HeartbeatIntervalSet = true
@@ -456,7 +714,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.J = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			u.JSet = true
@@ -467,42 +725,42 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.LoadBalanced = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			u.LoadBalancedSet = true
 		case "localthresholdms":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.LocalThreshold = time.Duration(n) * time.Millisecond
 			u.LocalThresholdSet = true
 		case "maxidletimems":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.MaxConnIdleTime = time.Duration(n) * time.Millisecond
 			u.MaxConnIdleTimeSet = true
 		case "maxpoolsize":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.MaxPoolSize = uint64(n)
 			u.MaxPoolSizeSet = true
 		case "minpoolsize":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.MinPoolSize = uint64(n)
 			u.MinPoolSizeSet = true
 		case "maxconnecting":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.MaxConnecting = uint64(n)
 			u.MaxConnectingSet = true
@@ -523,7 +781,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			for _, item := range items {
 				parts := strings.Split(item, ":")
 				if len(parts) != 2 {
-					return fmt.Errorf("invalid value for %q: %q", key, value)
+					return optionError{key: lowerKey, reason: "invalid value"}
 				}
 				tags[parts[0]] = parts[1]
 			}
@@ -531,7 +789,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 		case "maxstaleness", "maxstalenessseconds":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.MaxStaleness = time.Duration(n) * time.Second
 			u.MaxStalenessSet = true
@@ -544,7 +802,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.RetryWrites = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			u.RetryWritesSet = true
@@ -555,14 +813,14 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.RetryReads = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			u.RetryReadsSet = true
 		case "maxadaptiveretries":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.MaxAdaptiveRetries = uint(n)
 			u.MaxAdaptiveRetriesSet = true
@@ -573,44 +831,44 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.EnableOverloadRetargeting = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.EnableOverloadRetargetingSet = true
 		case "servermonitoringmode":
 			if !IsValidServerMonitoringMode(value) {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			u.ServerMonitoringMode = value
 		case "serverselectiontimeoutms":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.ServerSelectionTimeout = time.Duration(n) * time.Millisecond
 			u.ServerSelectionTimeoutSet = true
 		case "sockettimeoutms":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.SocketTimeout = time.Duration(n) * time.Millisecond
 			u.SocketTimeoutSet = true
 		case "srvmaxhosts":
 			// srvMaxHosts can only be set on URIs with the "mongodb+srv" scheme
 			if u.Scheme != SchemeMongoDBSRV {
-				return fmt.Errorf("cannot specify srvMaxHosts on non-SRV URI")
+				return optionError{key: lowerKey, reason: `requires the "mongodb+srv" scheme`}
 			}
 
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.SRVMaxHosts = n
 		case "srvservicename":
 			// srvServiceName can only be set on URIs with the "mongodb+srv" scheme
 			if u.Scheme != SchemeMongoDBSRV {
-				return fmt.Errorf("cannot specify srvServiceName on non-SRV URI")
+				return optionError{key: lowerKey, reason: `requires the "mongodb+srv" scheme`}
 			}
 
 			// srvServiceName must be between 1 and 62 characters according to
@@ -618,7 +876,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			// name (including prepended underscore) should not exceed the 63 character
 			// limit for DNS query subdomains.
 			if len(value) < 1 || len(value) > 62 {
-				return fmt.Errorf("srvServiceName value must be between 1 and 62 characters")
+				return optionError{key: lowerKey, reason: "value must be between 1 and 62 characters"}
 			}
 			u.SRVServiceName = value
 		case "ssl", "tls":
@@ -628,13 +886,13 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.SSL = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			if tlsssl == nil {
 				tlsssl = new(bool)
 				*tlsssl = u.SSL
 			} else if *tlsssl != u.SSL {
-				return errors.New("tls and ssl options, when both specified, must be equivalent")
+				return optionError{key: lowerKey, reason: "tls and ssl options, when both specified, must be equivalent"}
 			}
 
 			u.SSLSet = true
@@ -663,7 +921,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.SSLInsecure = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			u.SSLInsecureSet = true
@@ -675,7 +933,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 		case "timeoutms":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.Timeout = time.Duration(n) * time.Millisecond
 			u.TimeoutSet = true
@@ -689,7 +947,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.SSLDisableCertificateRevocationCheck = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.SSLDisableCertificateRevocationCheckSet = true
 		case "tlsdisableocspendpointcheck":
@@ -702,13 +960,13 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			case "false":
 				u.SSLDisableOCSPEndpointCheck = false
 			default:
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 			u.SSLDisableOCSPEndpointCheckSet = true
 		case "w":
 			if w, err := strconv.Atoi(value); err == nil {
 				if w < 0 {
-					return fmt.Errorf("invalid value for %q: %q", key, value)
+					return optionError{key: lowerKey, reason: "invalid value"}
 				}
 
 				u.WNumber = w
@@ -722,7 +980,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 		case "zlibcompressionlevel":
 			level, err := strconv.Atoi(value)
 			if err != nil || (level < -1 || level > 9) {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			if level == -1 {
@@ -734,7 +992,7 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			const maxZstdLevel = 22 // https://github.com/facebook/zstd/blob/a880ca239b447968493dd2fed3850e766d6305cc/contrib/linux-kernel/lib/zstd/compress.c#L3291
 			level, err := strconv.Atoi(value)
 			if err != nil || (level < -1 || level > maxZstdLevel) {
-				return fmt.Errorf("invalid value for %q: %q", key, value)
+				return optionError{key: lowerKey, reason: "invalid value"}
 			}
 
 			if level == -1 {
@@ -776,7 +1034,7 @@ func (u *ConnString) validateAuth() error {
 		var token bool
 		for k := range u.AuthMechanismProperties {
 			if k != "AWS_SESSION_TOKEN" {
-				return fmt.Errorf("invalid auth property for MONGODB-AWS")
+				return invalidAuthPropertyError(k, auth.MongoDBAWS)
 			}
 			token = true
 		}
@@ -789,7 +1047,7 @@ func (u *ConnString) validateAuth() error {
 		}
 		for k := range u.AuthMechanismProperties {
 			if k != "SERVICE_NAME" && k != "CANONICALIZE_HOST_NAME" && k != "SERVICE_REALM" && k != "SERVICE_HOST" {
-				return fmt.Errorf("invalid auth property for GSSAPI")
+				return invalidAuthPropertyError(k, auth.GSSAPI)
 			}
 		}
 	case "plain":
@@ -836,6 +1094,15 @@ func (u *ConnString) validateAuth() error {
 	return nil
 }
 
+// invalidAuthPropertyError reports that property is not valid for mechanism.
+// It names the property only if IsReportableAuthMechanismProperty allows it.
+func invalidAuthPropertyError(property, mechanism string) error {
+	if IsReportableAuthMechanismProperty(property) {
+		return fmt.Errorf("invalid auth property %q for %s", property, mechanism)
+	}
+	return fmt.Errorf("invalid auth property for %s", mechanism)
+}
+
 func (u *ConnString) validateSSL() error {
 	if !u.SSL {
 		return nil
@@ -870,31 +1137,40 @@ func (u *ConnString) validateSSL() error {
 	return nil
 }
 
+// sanitizeHost unescapes host and checks its syntax. It reports failures as a
+// parseError or encodingError.
 func sanitizeHost(host string) (string, error) {
 	if host == "" {
 		return host, nil
 	}
 	unescaped, err := url.QueryUnescape(host)
 	if err != nil {
-		return "", fmt.Errorf("invalid host %q: %w", host, err)
+		return "", encodingError{component: "host"}
 	}
 
 	_, port, err := net.SplitHostPort(unescaped)
 	// this is unfortunate that SplitHostPort actually requires
 	// a port to exist.
 	if err != nil {
-		if addrError, ok := err.(*net.AddrError); !ok || addrError.Err != "missing port in address" {
-			return "", err
+		var addrErr *net.AddrError
+		if !errors.As(err, &addrErr) {
+			return "", parseError{reason: "invalid host"}
+		}
+		if addrErr.Err != "missing port in address" {
+			if reason, ok := hostSyntaxReasons[addrErr.Err]; ok {
+				return "", parseError{reason: reason}
+			}
+			return "", parseError{reason: "invalid host"}
 		}
 	}
 
 	if port != "" {
 		d, err := strconv.Atoi(port)
 		if err != nil {
-			return "", fmt.Errorf("port must be an integer: %w", err)
+			return "", parseError{reason: "port must be an integer"}
 		}
 		if d <= 0 || d >= 65536 {
-			return "", fmt.Errorf("port must be in the range [1, 65535]")
+			return "", parseError{reason: "port must be in the range [1, 65535]"}
 		}
 	}
 	return unescaped, nil
@@ -950,7 +1226,7 @@ func (p *parser) parse(original string) (*ConnString, error) {
 		// remove the scheme
 		uri = uri[len(SchemeMongoDB)+3:]
 	default:
-		return nil, errors.New(`scheme must be "mongodb" or "mongodb+srv"`)
+		return nil, parseError{reason: `scheme must be "mongodb" or "mongodb+srv"`}
 	}
 
 	if idx := strings.Index(uri, "@"); idx != -1 {
@@ -968,24 +1244,24 @@ func (p *parser) parse(original string) (*ConnString, error) {
 
 		// Validate and process the username.
 		if strings.Contains(username, "/") {
-			return nil, fmt.Errorf("unescaped slash in username")
+			return nil, parseError{reason: "unescaped slash in username"}
 		}
 		connStr.Username, err = url.PathUnescape(username)
 		if err != nil {
-			return nil, fmt.Errorf("invalid username: %w", err)
+			return nil, encodingError{component: "username"}
 		}
 		connStr.UsernameSet = true
 
 		// Validate and process the password.
 		if strings.Contains(password, ":") {
-			return nil, fmt.Errorf("unescaped colon in password")
+			return nil, parseError{reason: "unescaped colon in password"}
 		}
 		if strings.Contains(password, "/") {
-			return nil, fmt.Errorf("unescaped slash in password")
+			return nil, parseError{reason: "unescaped slash in password"}
 		}
 		connStr.Password, err = url.PathUnescape(password)
 		if err != nil {
-			return nil, fmt.Errorf("invalid password: %w", err)
+			return nil, encodingError{component: "password"}
 		}
 	}
 
@@ -993,10 +1269,10 @@ func (p *parser) parse(original string) (*ConnString, error) {
 	hosts := uri
 	if idx := strings.IndexAny(uri, "/?@"); idx != -1 {
 		if uri[idx] == '@' {
-			return nil, fmt.Errorf("unescaped @ sign in user info")
+			return nil, parseError{reason: "unescaped @ sign in user info"}
 		}
 		if uri[idx] == '?' {
-			return nil, fmt.Errorf("must have a / before the query ?")
+			return nil, parseError{reason: "must have a / before the query ?"}
 		}
 		hosts = uri[:idx]
 	}
@@ -1004,7 +1280,7 @@ func (p *parser) parse(original string) (*ConnString, error) {
 	for _, host := range strings.Split(hosts, ",") {
 		host, err = sanitizeHost(host)
 		if err != nil {
-			return nil, fmt.Errorf("invalid host %q: %w", host, err)
+			return nil, err
 		}
 		if host != "" {
 			connStr.RawHosts = append(connStr.RawHosts, host)
@@ -1046,7 +1322,7 @@ func (p *parser) parse(original string) (*ConnString, error) {
 
 	err = connStr.addOptions(connectionArgPairs)
 	if err != nil {
-		return nil, optionError{}
+		return nil, asOptionError(err)
 	}
 
 	// do SRV lookup if "mongodb+srv://"
@@ -1069,7 +1345,7 @@ func (p *parser) parse(original string) (*ConnString, error) {
 		for _, host := range parsedHosts {
 			host, err = sanitizeHost(host)
 			if err != nil {
-				return connStr, fmt.Errorf("invalid host %q: %w", host, err)
+				return connStr, parseError{reason: "invalid host in SRV record"}
 			}
 			if host != "" {
 				hosts = append(hosts, host)
@@ -1078,12 +1354,12 @@ func (p *parser) parse(original string) (*ConnString, error) {
 		connStr.Hosts = hosts
 	}
 	if len(connStr.Hosts) == 0 {
-		return nil, fmt.Errorf("must have at least 1 host")
+		return nil, parseError{reason: "must have at least 1 host"}
 	}
 
 	err = connStr.setDefaultAuthParams(extractedDatabase.db)
 	if err != nil {
-		return nil, err
+		return nil, asOptionError(err)
 	}
 
 	return connStr, nil
@@ -1103,7 +1379,7 @@ func extractQueryArgsFromURI(uri string) ([]string, error) {
 	}
 
 	if uri[0] != '?' {
-		return nil, errors.New("must have a ? separator between path and query")
+		return nil, parseError{reason: "must have a ? separator between path and query"}
 	}
 
 	uri = uri[1:]
@@ -1128,7 +1404,7 @@ func extractDatabaseFromURI(uri string) (extractedDatabase, error) {
 	}
 
 	if uri[0] != '/' {
-		return extractedDatabase{}, errors.New("must have a / separator between hosts and path")
+		return extractedDatabase{}, parseError{reason: "must have a / separator between hosts and path"}
 	}
 
 	uri = uri[1:]
@@ -1143,7 +1419,7 @@ func extractDatabaseFromURI(uri string) (extractedDatabase, error) {
 
 	escapedDatabase, err := url.QueryUnescape(database)
 	if err != nil {
-		return extractedDatabase{}, fmt.Errorf("invalid database %q: %w", database, err)
+		return extractedDatabase{}, encodingError{component: "database name"}
 	}
 
 	uri = uri[len(database):]
