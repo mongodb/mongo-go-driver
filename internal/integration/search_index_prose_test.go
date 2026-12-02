@@ -62,7 +62,7 @@ func TestSearchIndexProse(t *testing.T) {
 		doc, err := awaitSearchIndex(awaitCtx, mt, view, searchName, searchIndexQueryable())
 		require.NoError(mt, err, "failed to list")
 
-		actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
+		actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
 		assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 	})
 
@@ -104,9 +104,9 @@ func TestSearchIndexProse(t *testing.T) {
 			cancel()
 			require.NoError(mt, err, "failed to list")
 
-			assert.Equal(mt, *args.Name, doc.Lookup("name").StringValue(), "unmatched name")
+			assert.Equal(mt, *args.Name, requireSearchIndexString(mt, doc, "name"), "unmatched name")
 
-			actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
+			actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
 			assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 		}
 	})
@@ -179,7 +179,7 @@ func TestSearchIndexProse(t *testing.T) {
 		doc, err := awaitSearchIndex(updateOneCtx, mt, view, searchName,
 			searchIndexQueryableWithStatus("READY"))
 		require.NoError(mt, err, "failed to list")
-		require.True(mt, doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean(),
+		require.True(mt, requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic"),
 			"expected latestDefinition.mappings.dynamic to be true")
 	})
 
@@ -222,7 +222,7 @@ func TestSearchIndexProse(t *testing.T) {
 			doc, err := awaitSearchIndex(awaitCtx, mt, view, searchName, searchIndexQueryable())
 			require.NoError(mt, err, "failed to list")
 
-			actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
+			actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
 			assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 		})
 
@@ -253,7 +253,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 			doc, err := awaitSearchIndex(implicitCtx, mt, view, indexName, searchIndexQueryable())
 			require.NoError(mt, err, "failed to list")
-			assert.Equal(mt, "search", doc.Lookup("type").StringValue())
+			assert.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 
 			indexName = "test-search-index-case7-explicit"
 			opts = options.SearchIndexes().SetName(indexName).SetType("search")
@@ -269,7 +269,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 			doc, err = awaitSearchIndex(explicitCtx, mt, view, indexName, searchIndexQueryable())
 			require.NoError(mt, err, "failed to list")
-			assert.Equal(mt, "search", doc.Lookup("type").StringValue())
+			assert.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 
 			indexName = "test-search-index-case7-vector"
 			type vectorDefinitionField struct {
@@ -297,7 +297,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 			doc, err = awaitSearchIndex(vectorCtx, mt, view, indexName, searchIndexQueryable())
 			require.NoError(mt, err, "failed to list")
-			assert.Equal(mt, "vectorSearch", doc.Lookup("type").StringValue())
+			assert.Equal(mt, "vectorSearch", requireSearchIndexString(mt, doc, "type"))
 		})
 
 	case8CollName, err := uuid.New()
@@ -365,7 +365,7 @@ func TestSearchIndexProse(t *testing.T) {
 
 				doc, err := awaitSearchIndex(ctx, mt, view, indexName, searchIndexQueryable())
 				require.NoError(mt, err, "failed to list")
-				require.Equal(mt, "search", doc.Lookup("type").StringValue())
+				require.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 			})
 		}
 	})
@@ -442,4 +442,32 @@ func searchIndexDropped() func([]bson.Raw) (bson.Raw, bool) {
 	return func(docs []bson.Raw) (bson.Raw, bool) {
 		return nil, len(docs) == 0
 	}
+}
+
+// requireSearchIndexString returns the string at path in doc, failing the test
+// if it is missing or not a string.
+func requireSearchIndexString(mt *mtest.T, doc bson.Raw, path ...string) string {
+	mt.Helper()
+
+	val, err := doc.LookupErr(path...)
+	require.NoError(mt, err, "failed to look up %v in %s", path, doc)
+
+	str, ok := val.StringValueOK()
+	require.True(mt, ok, "expected %v to be a string in %s", path, doc)
+
+	return str
+}
+
+// requireSearchIndexBool returns the boolean at path in doc, failing the test
+// if it is missing or not a boolean.
+func requireSearchIndexBool(mt *mtest.T, doc bson.Raw, path ...string) bool {
+	mt.Helper()
+
+	val, err := doc.LookupErr(path...)
+	require.NoError(mt, err, "failed to look up %v in %s", path, doc)
+
+	b, ok := val.BooleanOK()
+	require.True(mt, ok, "expected %v to be a boolean in %s", path, doc)
+
+	return b
 }
