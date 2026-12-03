@@ -8,8 +8,8 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"os"
-	"sync"
 	"testing"
 	"time"
 
@@ -56,28 +56,13 @@ func TestSearchIndexProse(t *testing.T) {
 		require.NoError(mt, err, "failed to create index")
 		require.Equal(mt, searchName, index, "unmatched name")
 
-		awaitCtx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		awaitCtx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		var doc bson.Raw
-		for doc == nil {
-			cursor, err := view.List(awaitCtx, opts)
-			require.NoError(mt, err, "failed to list")
+		doc, err := awaitSearchIndex(awaitCtx, mt, view, searchName, searchIndexQueryable())
+		require.NoError(mt, err, "failed to list")
 
-			if !cursor.Next(awaitCtx) {
-				break
-			}
-			name := cursor.Current.Lookup("name").StringValue()
-			queryable := cursor.Current.Lookup("queryable").Boolean()
-			if name == searchName && queryable {
-				doc = cursor.Current
-			} else {
-				mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-				time.Sleep(5 * time.Second)
-			}
-		}
-		require.NotNil(mt, doc, "got empty document")
-		actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
+		actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
 		assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 	})
 
@@ -102,7 +87,7 @@ func TestSearchIndexProse(t *testing.T) {
 		}
 		indexes, err := view.CreateMany(ctx, models)
 		require.NoError(mt, err, "failed to create index")
-		require.Equal(mt, len(indexes), 2, "expected 2 indexes")
+		require.Equal(mt, 2, len(indexes), "expected 2 indexes")
 		for _, model := range models {
 			args, err := mongoutil.NewOptions[options.SearchIndexesOptions](model.Options)
 			require.NoError(mt, err, "failed to construct options from builder")
@@ -110,50 +95,20 @@ func TestSearchIndexProse(t *testing.T) {
 			require.Contains(mt, indexes, *args.Name)
 		}
 
-		getDocument := func(ctx context.Context, opts *options.SearchIndexesOptionsBuilder) bson.Raw {
-			for {
-				cursor, err := view.List(ctx, opts)
-				require.NoError(mt, err, "failed to list")
+		for _, model := range models {
+			args, err := mongoutil.NewOptions[options.SearchIndexesOptions](model.Options)
+			require.NoError(mt, err, "failed to construct options from builder")
 
-				if !cursor.Next(ctx) {
-					return nil
-				}
-				name := cursor.Current.Lookup("name").StringValue()
-				queryable := cursor.Current.Lookup("queryable").Boolean()
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			doc, err := awaitSearchIndex(ctx, mt, view, *args.Name, searchIndexQueryable())
+			cancel()
+			require.NoError(mt, err, "failed to list")
 
-				args, err := mongoutil.NewOptions[options.SearchIndexesOptions](opts)
-				require.NoError(mt, err, "failed to construct options from builder")
+			assert.Equal(mt, *args.Name, requireSearchIndexString(mt, doc, "name"), "unmatched name")
 
-				if name == *args.Name && queryable {
-					return cursor.Current
-				}
-				mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-				time.Sleep(5 * time.Second)
-			}
+			actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
+			assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 		}
-
-		var wg sync.WaitGroup
-		wg.Add(len(models))
-		for i := range models {
-			go func(opts *options.SearchIndexesOptionsBuilder) {
-				defer wg.Done()
-
-				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
-				defer cancel()
-
-				doc := getDocument(ctx, opts)
-				require.NotNil(mt, doc, "got empty document")
-
-				args, err := mongoutil.NewOptions[options.SearchIndexesOptions](opts)
-				require.NoError(mt, err, "failed to construct options from builder")
-
-				assert.Equal(mt, *args.Name, doc.Lookup("name").StringValue(), "unmatched name")
-
-				actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
-				assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
-			}(models[i].Options)
-		}
-		wg.Wait()
 	})
 
 	mt.Run("case 3: Driver can successfully drop search indexes", func(mt *mtest.T) {
@@ -174,41 +129,20 @@ func TestSearchIndexProse(t *testing.T) {
 		require.NoError(mt, err, "failed to create index")
 		require.Equal(mt, searchName, index, "unmatched name")
 
-		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), timeout)
 		defer createOneCancel()
-		var doc bson.Raw
-		for doc == nil {
-			cursor, err := view.List(createOneCtx, opts)
-			require.NoError(mt, err, "failed to list")
 
-			if !cursor.Next(createOneCtx) {
-				break
-			}
-			name := cursor.Current.Lookup("name").StringValue()
-			queryable := cursor.Current.Lookup("queryable").Boolean()
-			if name == searchName && queryable {
-				doc = cursor.Current
-			} else {
-				mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-				time.Sleep(5 * time.Second)
-			}
-		}
-		require.NotNil(mt, doc, "got empty document")
+		_, err = awaitSearchIndex(createOneCtx, mt, view, searchName, searchIndexQueryable())
+		require.NoError(mt, err, "failed to list")
 
 		err = view.DropOne(ctx, searchName)
 		require.NoError(mt, err, "failed to drop index")
-		dropOneCtx, dropOneCancel := context.WithTimeout(context.Background(), 1*time.Minute)
-		defer dropOneCancel()
-		for {
-			cursor, err := view.List(dropOneCtx, opts)
-			require.NoError(mt, err, "failed to list")
 
-			if !cursor.Next(dropOneCtx) {
-				break
-			}
-			mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-			time.Sleep(5 * time.Second)
-		}
+		dropOneCtx, dropOneCancel := context.WithTimeout(context.Background(), timeout)
+		defer dropOneCancel()
+
+		_, err = awaitSearchIndex(dropOneCtx, mt, view, searchName, searchIndexDropped())
+		require.NoError(mt, err, "failed to list")
 	})
 
 	mt.Run("case 4: Driver can update a search index", func(mt *mtest.T) {
@@ -229,52 +163,23 @@ func TestSearchIndexProse(t *testing.T) {
 		require.NoError(mt, err, "failed to create index")
 		require.Equal(mt, searchName, index, "unmatched name")
 
-		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		createOneCtx, createOneCancel := context.WithTimeout(context.Background(), timeout)
 		defer createOneCancel()
-		var doc bson.Raw
-		for doc == nil {
-			cursor, err := view.List(createOneCtx, opts)
-			require.NoError(mt, err, "failed to list")
 
-			if !cursor.Next(createOneCtx) {
-				break
-			}
-			name := cursor.Current.Lookup("name").StringValue()
-			queryable := cursor.Current.Lookup("queryable").Boolean()
-			if name == searchName && queryable {
-				doc = cursor.Current
-			} else {
-				mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-				time.Sleep(5 * time.Second)
-			}
-		}
-		require.NotNil(mt, doc, "got empty document")
+		_, err = awaitSearchIndex(createOneCtx, mt, view, searchName, searchIndexQueryable())
+		require.NoError(mt, err, "failed to list")
 
 		definition = bson.D{{"mappings", bson.D{{"dynamic", true}}}}
 		err = view.UpdateOne(ctx, searchName, definition)
 		require.NoError(mt, err, "failed to update index")
-		updateOneCtx, updateOneCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer updateOneCancel()
-		doc = nil
-		for doc == nil {
-			cursor, err := view.List(updateOneCtx, opts)
-			require.NoError(mt, err, "failed to list")
 
-			if !cursor.Next(updateOneCtx) {
-				break
-			}
-			name := cursor.Current.Lookup("name").StringValue()
-			queryable := cursor.Current.Lookup("queryable").Boolean()
-			status := cursor.Current.Lookup("status").StringValue()
-			if name == searchName && queryable && status == "READY" {
-				doc = cursor.Current
-			} else {
-				mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-				time.Sleep(5 * time.Second)
-			}
-		}
-		require.NotNil(mt, doc, "got empty document")
-		require.True(mt, doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean(),
+		updateOneCtx, updateOneCancel := context.WithTimeout(context.Background(), timeout)
+		defer updateOneCancel()
+
+		doc, err := awaitSearchIndex(updateOneCtx, mt, view, searchName,
+			searchIndexQueryableWithStatus("READY"))
+		require.NoError(mt, err, "failed to list")
+		require.True(mt, requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic"),
 			"expected latestDefinition.mappings.dynamic to be true")
 	})
 
@@ -311,27 +216,13 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, searchName, index, "unmatched name")
-			awaitCtx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			awaitCtx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
-			var doc bson.Raw
-			for doc == nil {
-				cursor, err := view.List(awaitCtx, opts)
-				require.NoError(mt, err, "failed to list")
 
-				if !cursor.Next(awaitCtx) {
-					break
-				}
-				name := cursor.Current.Lookup("name").StringValue()
-				queryable := cursor.Current.Lookup("queryable").Boolean()
-				if name == searchName && queryable {
-					doc = cursor.Current
-				} else {
-					mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-					time.Sleep(5 * time.Second)
-				}
-			}
-			require.NotNil(mt, doc, "got empty document")
-			actual := doc.Lookup("latestDefinition", "mappings", "dynamic").Boolean()
+			doc, err := awaitSearchIndex(awaitCtx, mt, view, searchName, searchIndexQueryable())
+			require.NoError(mt, err, "failed to list")
+
+			actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
 			assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 		})
 
@@ -357,27 +248,12 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
-			implicitCtx, implicitCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			implicitCtx, implicitCancel := context.WithTimeout(context.Background(), timeout)
 			defer implicitCancel()
-			var doc bson.Raw
-			for doc == nil {
-				cursor, err := view.List(implicitCtx, opts)
-				require.NoError(mt, err, "failed to list")
 
-				if !cursor.Next(implicitCtx) {
-					break
-				}
-				name := cursor.Current.Lookup("name").StringValue()
-				queryable := cursor.Current.Lookup("queryable").Boolean()
-				indexType := cursor.Current.Lookup("type").StringValue()
-				if name == indexName && queryable {
-					doc = cursor.Current
-					assert.Equal(mt, indexType, "search")
-				} else {
-					mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-					time.Sleep(5 * time.Second)
-				}
-			}
+			doc, err := awaitSearchIndex(implicitCtx, mt, view, indexName, searchIndexQueryable())
+			require.NoError(mt, err, "failed to list")
+			assert.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 
 			indexName = "test-search-index-case7-explicit"
 			opts = options.SearchIndexes().SetName(indexName).SetType("search")
@@ -387,27 +263,13 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
-			explicitCtx, explicitCancel := context.WithTimeout(context.Background(), 1*time.Minute)
-			defer explicitCancel()
-			doc = nil
-			for doc == nil {
-				cursor, err := view.List(explicitCtx, opts)
-				require.NoError(mt, err, "failed to list")
 
-				if !cursor.Next(explicitCtx) {
-					break
-				}
-				name := cursor.Current.Lookup("name").StringValue()
-				queryable := cursor.Current.Lookup("queryable").Boolean()
-				indexType := cursor.Current.Lookup("type").StringValue()
-				if name == indexName && queryable {
-					doc = cursor.Current
-					assert.Equal(mt, indexType, "search")
-				} else {
-					mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-					time.Sleep(5 * time.Second)
-				}
-			}
+			explicitCtx, explicitCancel := context.WithTimeout(context.Background(), timeout)
+			defer explicitCancel()
+
+			doc, err = awaitSearchIndex(explicitCtx, mt, view, indexName, searchIndexQueryable())
+			require.NoError(mt, err, "failed to list")
+			assert.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 
 			indexName = "test-search-index-case7-vector"
 			type vectorDefinitionField struct {
@@ -430,27 +292,12 @@ func TestSearchIndexProse(t *testing.T) {
 			})
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
-			vectorCtx, vectorCancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			vectorCtx, vectorCancel := context.WithTimeout(context.Background(), timeout)
 			defer vectorCancel()
-			doc = nil
-			for doc == nil {
-				cursor, err := view.List(vectorCtx, opts)
-				require.NoError(mt, err, "failed to list")
 
-				if !cursor.Next(vectorCtx) {
-					break
-				}
-				name := cursor.Current.Lookup("name").StringValue()
-				queryable := cursor.Current.Lookup("queryable").Boolean()
-				indexType := cursor.Current.Lookup("type").StringValue()
-				if name == indexName && queryable {
-					doc = cursor.Current
-					assert.Equal(mt, indexType, "vectorSearch")
-				} else {
-					mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-					time.Sleep(5 * time.Second)
-				}
-			}
+			doc, err = awaitSearchIndex(vectorCtx, mt, view, indexName, searchIndexQueryable())
+			require.NoError(mt, err, "failed to list")
+			assert.Equal(mt, "vectorSearch", requireSearchIndexString(mt, doc, "type"))
 		})
 
 	case8CollName, err := uuid.New()
@@ -513,29 +360,114 @@ func TestSearchIndexProse(t *testing.T) {
 				require.NoError(mt, err, "failed to create index")
 				require.Equal(mt, "default", indexName)
 
-				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
 				defer cancel()
 
-				var doc bson.Raw
-				for doc == nil {
-					cursor, err := view.List(ctx, tc.opts)
-					require.NoError(mt, err, "failed to list")
-
-					if !cursor.Next(ctx) {
-						break
-					}
-					name := cursor.Current.Lookup("name").StringValue()
-					queryable := cursor.Current.Lookup("queryable").Boolean()
-					indexType := cursor.Current.Lookup("type").StringValue()
-					if name == indexName && queryable {
-						doc = cursor.Current
-						require.Equal(mt, indexType, "search")
-					} else {
-						mt.Logf("cursor: %s, sleep 5 seconds...", cursor.Current.String())
-						time.Sleep(5 * time.Second)
-					}
-				}
+				doc, err := awaitSearchIndex(ctx, mt, view, indexName, searchIndexQueryable())
+				require.NoError(mt, err, "failed to list")
+				require.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 			})
 		}
 	})
+}
+
+// awaitSearchIndex polls listSearchIndexes for the index named name until match
+// accepts the returned indexes or ctx expires. The result is empty once the
+// index has been dropped.
+func awaitSearchIndex(
+	ctx context.Context,
+	mt *mtest.T,
+	view mongo.SearchIndexView,
+	name string,
+	match func([]bson.Raw) (bson.Raw, bool),
+) (bson.Raw, error) {
+	const searchIndexPollInterval = 5 * time.Second
+
+	for {
+		cursor, err := view.List(ctx, options.SearchIndexes().SetName(name))
+		if err != nil {
+			return nil, fmt.Errorf("failed to list search indexes: %w", err)
+		}
+
+		var docs []bson.Raw
+		if err = cursor.All(ctx, &docs); err != nil {
+			return nil, fmt.Errorf("failed to list search indexes: %w", err)
+		}
+
+		if doc, ok := match(docs); ok {
+			return doc, nil
+		}
+		mt.Logf("search index %q is not ready (%d returned), sleeping %s...", name, len(docs), searchIndexPollInterval)
+
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("timed out waiting for search index %q: %w", name, ctx.Err())
+		case <-time.After(searchIndexPollInterval):
+		}
+	}
+}
+
+// searchIndexQueryable matches once a returned index is queryable.
+func searchIndexQueryable() func([]bson.Raw) (bson.Raw, bool) {
+	return searchIndexQueryableWithStatus("")
+}
+
+// searchIndexQueryableWithStatus is searchIndexQueryable with an additional status
+// requirement, which is ignored if status is empty.
+func searchIndexQueryableWithStatus(status string) func([]bson.Raw) (bson.Raw, bool) {
+	return func(docs []bson.Raw) (bson.Raw, bool) {
+		for _, doc := range docs {
+			// Use the OK accessors so that a document without these fields, or with
+			// unexpected types, is treated as not ready.
+			if queryable, ok := doc.Lookup("queryable").BooleanOK(); !ok || !queryable {
+				continue
+			}
+			if status != "" {
+				if actual, ok := doc.Lookup("status").StringValueOK(); !ok || actual != status {
+					continue
+				}
+			}
+
+			return doc, true
+		}
+
+		return nil, false
+	}
+}
+
+// searchIndexDropped matches once no index is returned for the awaited name. The
+// name is applied by the query's name filter, so an empty result means the index
+// is gone.
+func searchIndexDropped() func([]bson.Raw) (bson.Raw, bool) {
+	return func(docs []bson.Raw) (bson.Raw, bool) {
+		return nil, len(docs) == 0
+	}
+}
+
+// requireSearchIndexString returns the string at path in doc, failing the test
+// if it is missing or not a string.
+func requireSearchIndexString(mt *mtest.T, doc bson.Raw, path ...string) string {
+	mt.Helper()
+
+	val, err := doc.LookupErr(path...)
+	require.NoError(mt, err, "failed to look up %v in %s", path, doc)
+
+	str, ok := val.StringValueOK()
+	require.True(mt, ok, "expected %v to be a string in %s", path, doc)
+
+	return str
+}
+
+// requireSearchIndexBool returns the boolean at path in doc, failing the test
+// if it is missing or not a boolean.
+func requireSearchIndexBool(mt *mtest.T, doc bson.Raw, path ...string) bool {
+	mt.Helper()
+
+	val, err := doc.LookupErr(path...)
+	require.NoError(mt, err, "failed to look up %v in %s", path, doc)
+
+	b, ok := val.BooleanOK()
+	require.True(mt, ok, "expected %v to be a boolean in %s", path, doc)
+
+	return b
 }
