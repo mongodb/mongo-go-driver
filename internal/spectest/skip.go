@@ -1034,20 +1034,6 @@ var skipTests = map[string][]skipCase{
 		},
 	},
 
-	// TODO(GODRIVER-4049) Figure out how to set a 500ms maxAwaitTimeMS on
-	// hello. Only 7.0 servers are affected: SERVER-128517's 10s minimum
-	// maxAwaitTimeMS conflicts with the 500ms test timeouts there.
-	"SERVER-128517 forces a min maxAwaitTimeMS of 10s, which conflicts with the test timeouts": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/server-discovery-and-monitoring/tests/unified/hello-timeout.json/Network_timeout_on_Monitor_check",
-				"TestUnifiedSpec/server-discovery-and-monitoring/tests/unified/hello-timeout.json/Driver_extends_timeout_while_streaming",
-			},
-			minServerVersion: "7.0",
-			maxServerVersion: "7.0",
-		},
-	},
-
 	// TODO(GODRIVER-3944): Migrate Azure KMS credentials to corporate account.
 	"Migrate Azure KMS credentials to corporate account": {
 		{
