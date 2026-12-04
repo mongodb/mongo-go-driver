@@ -1484,7 +1484,10 @@ func TestTLSFileReadErrors(t *testing.T) {
 	require.NoError(t, os.WriteFile(readable, []byte("x"), 0o600))
 
 	// Opening a file without read permission succeeds on Windows and for root.
-	_, openErr := os.Open(unreadable)
+	f, openErr := os.Open(unreadable)
+	if openErr == nil {
+		require.NoError(t, f.Close())
+	}
 	permissionsEnforced := errors.Is(openErr, fs.ErrPermission)
 
 	tests := []struct {
