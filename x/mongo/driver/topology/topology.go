@@ -149,7 +149,14 @@ func New(cfg *Config) (*Topology, error) {
 	}
 
 	if t.cfg.URI != "" {
-		connStr, err := connstring.Parse(t.cfg.URI)
+		// Resolving the SRV records again must apply the same verification that ApplyURI applied.
+		// Otherwise a host that the user's suffix or validator accepts would make this fail.
+		parseOpts := connstring.ParseOptions{SRVHostValidator: t.cfg.SRVHostValidator}
+		if t.cfg.SRVAllowedHostsSuffix != "" {
+			parseOpts.SRVAllowedHostsSuffix = &t.cfg.SRVAllowedHostsSuffix
+		}
+
+		connStr, err := connstring.ParseWithOptions(t.cfg.URI, parseOpts)
 		if err != nil {
 			return nil, err
 		}

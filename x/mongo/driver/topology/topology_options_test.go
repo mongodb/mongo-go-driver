@@ -238,6 +238,38 @@ func TestNewConfigNormalizesSRVAllowedHostsSuffix(t *testing.T) {
 		"expected the suffix to be normalized for SRV polling")
 }
 
+func TestNewAppliesSRVHostVerification(t *testing.T) {
+	useSRVResolver(t, "blogs.evil.com")
+	const uri = "mongodb+srv://blogs.mongodb.com"
+
+	testCases := []struct {
+		name string
+		opts *options.ClientOptions
+	}{
+		{
+			"srvAllowedHostsSuffix",
+			options.Client().SetSRVAllowedHostsSuffix(".evil.com"),
+		},
+		{
+			"srvHostValidator",
+			options.Client().SetSRVHostValidator(func(string) (bool, error) { return true, nil }),
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := NewConfig(tc.opts.ApplyURI(uri), nil)
+			require.NoError(t, err, "expected the options to accept the host: %v", err)
+
+			_, err = New(cfg)
+			require.NoError(t, err, "expected New to apply the same verification as ApplyURI: %v", err)
+		})
+	}
+	t.Run("default verification", func(t *testing.T) {
+		_, err := NewConfig(options.Client().ApplyURI(uri), nil)
+		require.Error(t, err, "expected the host to be rejected without the options")
+	})
+}
+
 func TestNewConfigRejectsSRVOptionsSetAfterApplyURI(t *testing.T) {
 	useSRVResolver(t, "host.test.build.10gen.cc")
 	const uri = "mongodb+srv://test1.test.build.10gen.cc"
