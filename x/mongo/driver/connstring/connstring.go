@@ -82,6 +82,21 @@ var (
 		"srvAllowedHostsSuffix can only be used with an SRV URI",
 	)
 
+	// ErrSRVAllowedHostsSuffixAfterApplyURI is returned when the
+	// srvAllowedHostsSuffix option differs from the value the URI's SRV records
+	// were resolved with. The option must be set before the URI is applied for
+	// it to apply to initial SRV discovery.
+	ErrSRVAllowedHostsSuffixAfterApplyURI = errors.New(
+		"srvAllowedHostsSuffix must be set before ApplyURI to apply to initial SRV discovery",
+	)
+
+	// ErrSRVHostValidatorAfterApplyURI is returned when the srvHostValidator
+	// option was set after the URI was applied. The option must be set before
+	// the URI is applied for it to apply to initial SRV discovery.
+	ErrSRVHostValidatorAfterApplyURI = errors.New(
+		"srvHostValidator must be set before ApplyURI to apply to initial SRV discovery",
+	)
+
 	// ErrSRVHostValidatorWithNonSRVURI is returned when the srvHostValidator
 	// option is specified with a non-SRV URI. SRV host validation only applies to
 	// SRV URIs.
@@ -1087,6 +1102,10 @@ func (p *parser) parse(original string) (*ConnString, error) {
 
 	if connStr.Scheme != SchemeMongoDBSRV && p.parseOpts.SRVHostValidator != nil {
 		return nil, ErrSRVHostValidatorWithNonSRVURI
+	}
+
+	if connStr.Scheme != SchemeMongoDBSRV && p.parseOpts.SRVAllowedHostsSuffix != nil {
+		return nil, ErrSRVAllowedHostsSuffixWithNonSRVURI
 	}
 
 	// grab connection arguments from TXT record and enable SSL if "mongodb+srv://"

@@ -9,6 +9,7 @@ package topology
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"reflect"
 	"testing"
@@ -18,7 +19,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/internal/require"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/description"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/drivertest"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/mnet"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/xoptions"
@@ -209,13 +212,44 @@ func TestTopologyNewConfig(t *testing.T) {
 	})
 }
 
+// useSRVResolver makes ApplyURI resolve every SRV URI to the single SRV target,
+// instead of using DNS.
+func useSRVResolver(t *testing.T, target string) {
+	t.Helper()
+
+	original := dns.DefaultResolver
+	dns.DefaultResolver = &dns.Resolver{
+		LookupSRV: func(_, _, _ string) (string, []*net.SRV, error) {
+			return "", []*net.SRV{{Target: target, Port: 27017}}, nil
+		},
+		LookupTXT: func(string) ([]string, error) { return nil, nil },
+	}
+	t.Cleanup(func() { dns.DefaultResolver = original })
+}
+
 func TestNewConfigNormalizesSRVAllowedHostsSuffix(t *testing.T) {
+	useSRVResolver(t, "host.test.build.10gen.cc")
+
 	cfg, err := NewConfig(options.Client().
-		ApplyURI("mongodb+srv://test1.test.build.10gen.cc").
-		SetSRVAllowedHostsSuffix(".BUILD.10Gen.cc."), nil)
+		SetSRVAllowedHostsSuffix(".BUILD.10Gen.cc.").
+		ApplyURI("mongodb+srv://test1.test.build.10gen.cc"), nil)
 	require.NoError(t, err)
 	require.Equal(t, "build.10gen.cc", cfg.SRVAllowedHostsSuffix,
 		"expected the suffix to be normalized for SRV polling")
+}
+
+func TestNewConfigRejectsSRVOptionsSetAfterApplyURI(t *testing.T) {
+	useSRVResolver(t, "host.test.build.10gen.cc")
+	const uri = "mongodb+srv://test1.test.build.10gen.cc"
+
+	t.Run("srvAllowedHostsSuffix", func(t *testing.T) {
+		_, err := NewConfig(options.Client().ApplyURI(uri).SetSRVAllowedHostsSuffix(".build.10gen.cc"), nil)
+		require.ErrorIs(t, err, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI)
+	})
+	t.Run("srvHostValidator", func(t *testing.T) {
+		_, err := NewConfig(options.Client().ApplyURI(uri).SetSRVHostValidator(func(string) bool { return true }), nil)
+		require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
+	})
 }
 
 // Test that convertOIDCArgs exhaustively copies all fields of a driver.OIDCArgs

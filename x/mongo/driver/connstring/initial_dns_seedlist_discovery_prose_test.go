@@ -212,6 +212,13 @@ func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 		_, err := p.parse("mongodb://localhost:27017")
 		require.ErrorIs(t, err, ErrSRVHostValidatorWithNonSRVURI)
 	})
+	t.Run("srvAllowedHostsSuffix parse option is rejected with a non-SRV URI", func(t *testing.T) {
+		suffix := ".mongodb.com"
+		p := newTestParser("cluster.mongodb.com")
+		p.parseOpts = ParseOptions{SRVAllowedHostsSuffix: &suffix}
+		_, err := p.parse("mongodb://localhost:27017")
+		require.ErrorIs(t, err, ErrSRVAllowedHostsSuffixWithNonSRVURI)
+	})
 	t.Run("14. Throw when srvHostValidator returns a non-boolean value", func(t *testing.T) {
 		t.Skip("the return type of srvHostValidator is checked when the program is compiled")
 	})
