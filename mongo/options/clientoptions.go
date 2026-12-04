@@ -310,7 +310,7 @@ type ClientOptions struct {
 	SRVMaxHosts                       *int
 	SRVServiceName                    *string
 	SRVAllowedHostsSuffix             *string
-	SRVHostValidator                  func(string) bool
+	SRVHostValidator                  func(string) (bool, error)
 	Timeout                           *time.Duration
 	TLSConfig                         *tls.Config
 	WriteConcern                      *writeconcern.WriteConcern
@@ -1371,18 +1371,23 @@ func (c *ClientOptions) SetSRVAllowedHostsSuffix(suffix string) *ClientOptions {
 
 // SetSRVHostValidator specifies a synchronous callback used to verify the hosts
 // returned by SRV lookup. The callback receives the resolved host name, after
-// normalization, and reports whether it is valid. It replaces the default
-// verification and cannot be used together with SetSRVAllowedHostsSuffix, nor
-// with a non-SRV URI. This function must be called before ApplyURI, which
-// resolves the SRV records, for the validator to apply to initial SRV
-// discovery. Validate returns an error if it is called after ApplyURI.
+// normalization, and reports whether it is valid, or an error if it cannot
+// tell. It replaces the default verification and cannot be used together with
+// SetSRVAllowedHostsSuffix, nor with a non-SRV URI. This function must be
+// called before ApplyURI, which resolves the SRV records, for the validator to
+// apply to initial SRV discovery. Validate returns an error if it is called
+// after ApplyURI.
 //
 // The callback is invoked while resolving the SRV records, so it should not
-// block.
+// block. If it returns an error or panics, the panic is recovered and the host
+// is treated as rejected. During initial SRV discovery, this makes ApplyURI
+// record an error, which Validate returns and which wraps the error that the
+// callback returned. During SRV polling, the host is dropped and polling
+// continues.
 //
 // WARNING: Modifying the default SRV domain name validation can create
 // vulnerabilities.
-func (c *ClientOptions) SetSRVHostValidator(validator func(string) bool) *ClientOptions {
+func (c *ClientOptions) SetSRVHostValidator(validator func(string) (bool, error)) *ClientOptions {
 	c.SRVHostValidator = validator
 
 	return c

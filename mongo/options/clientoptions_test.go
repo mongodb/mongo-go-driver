@@ -442,7 +442,7 @@ func TestClientOptions(t *testing.T) {
 		})
 	})
 	t.Run("srvHostValidator validation", func(t *testing.T) {
-		validator := func(string) bool { return true }
+		validator := func(string) (bool, error) { return true, nil }
 
 		t.Run("9. Throw when both srvAllowedHostsSuffix and srvHostValidator are configured (Validate)", func(t *testing.T) {
 			opts := Client().
@@ -503,7 +503,7 @@ func TestClientOptions(t *testing.T) {
 			useSRVResolver(t, "cluster.mongodb.com")
 
 			err := Client().
-				SetSRVHostValidator(func(string) bool { return false }).
+				SetSRVHostValidator(func(string) (bool, error) { return false, nil }).
 				ApplyURI("mongodb+srv://blogs.mongodb.com").
 				Validate()
 			require.ErrorContains(t, err, "error parsing uri")

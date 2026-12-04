@@ -7,6 +7,7 @@
 package connstring
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -131,7 +132,7 @@ func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 		for _, c := range cases {
 			t.Run(c.uri, func(t *testing.T) {
 				p := newTestParser(c.record)
-				p.parseOpts = ParseOptions{SRVHostValidator: func(string) bool { return true }}
+				p.parseOpts = ParseOptions{SRVHostValidator: func(string) (bool, error) { return true, nil }}
 				cs, err := p.parse(c.uri)
 				require.Nil(t, err, "expected no error, got %v", err)
 				require.Equal(t, []string{c.record + ":27017"}, cs.Hosts,
@@ -141,16 +142,16 @@ func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 	})
 	t.Run("6. Reject a host the default verification would accept", func(t *testing.T) {
 		p := newTestParser("cluster.mongodb.com")
-		p.parseOpts = ParseOptions{SRVHostValidator: func(string) bool { return false }}
+		p.parseOpts = ParseOptions{SRVHostValidator: func(string) (bool, error) { return false, nil }}
 		_, err := p.parse("mongodb+srv://blogs.mongodb.com")
 		require.NotNil(t, err, "expected an error, got nil")
 	})
 	t.Run("7. The validator receives the normalized host name", func(t *testing.T) {
 		var got []string
 		p := newTestParser("CLUSTER.MONGODB.COM.")
-		p.parseOpts = ParseOptions{SRVHostValidator: func(host string) bool {
+		p.parseOpts = ParseOptions{SRVHostValidator: func(host string) (bool, error) {
 			got = append(got, host)
-			return true
+			return true, nil
 		}}
 		_, err := p.parse("mongodb+srv://blogs.mongodb.com")
 		require.Nil(t, err, "expected no error, got %v", err)
@@ -158,10 +159,34 @@ func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 			"expected the validator to receive the normalized host name")
 	})
 	t.Run("8. Wrap an error raised by the validator", func(t *testing.T) {
-		t.Skip("srvHostValidator is a func(string) bool and cannot raise an error")
+		errValidator := errors.New("validator failed")
+		cases := []struct {
+			name         string
+			validator    func(string) (bool, error)
+			wantPanicked bool
+			wantIs       error
+		}{
+			{"returns an error", func(string) (bool, error) { return false, errValidator }, false, errValidator},
+			{"panics", func(string) (bool, error) { panic("boom") }, true, nil},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				p := newTestParser("cluster.mongodb.com")
+				p.parseOpts = ParseOptions{SRVHostValidator: c.validator}
+				_, err := p.parse("mongodb+srv://blogs.mongodb.com")
+
+				var validatorErr *dns.HostValidatorError
+				require.ErrorAs(t, err, &validatorErr)
+				require.Equal(t, "cluster.mongodb.com", validatorErr.Host)
+				require.Equal(t, c.wantPanicked, validatorErr.Panicked)
+				if c.wantIs != nil {
+					require.ErrorIs(t, err, c.wantIs, "expected the error to be wrapped")
+				}
+			})
+		}
 	})
 	t.Run("9. Throw when both srvAllowedHostsSuffix and srvHostValidator are configured", func(t *testing.T) {
-		validator := func(string) bool { return true }
+		validator := func(string) (bool, error) { return true, nil }
 		suffix := ".mongodb.com"
 
 		cases := []struct {
@@ -208,7 +233,7 @@ func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 	})
 	t.Run("13. Throw when srvHostValidator is used with a non-SRV URI", func(t *testing.T) {
 		p := newTestParser("cluster.mongodb.com")
-		p.parseOpts = ParseOptions{SRVHostValidator: func(string) bool { return true }}
+		p.parseOpts = ParseOptions{SRVHostValidator: func(string) (bool, error) { return true, nil }}
 		_, err := p.parse("mongodb://localhost:27017")
 		require.ErrorIs(t, err, ErrSRVHostValidatorWithNonSRVURI)
 	})

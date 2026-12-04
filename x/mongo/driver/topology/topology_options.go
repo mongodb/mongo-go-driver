@@ -47,7 +47,7 @@ type Config struct {
 	SRVMaxHosts            int
 	SRVServiceName         string
 	SRVAllowedHostsSuffix  string
-	SRVHostValidator       func(string) bool
+	SRVHostValidator       func(string) (bool, error)
 	LoadBalanced           bool
 	logger                 *logger.Logger
 }

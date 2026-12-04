@@ -300,7 +300,7 @@ func TestPollSRVRecordsHostValidator(t *testing.T) {
 
 	// newTopology creates a topology that uses the validator and a mock resolver that adds the
 	// DNS record described in the prose tests.
-	newTopology := func(t *testing.T, validator func(string) bool) (*Topology, *mockResolver) {
+	newTopology := func(t *testing.T, validator func(string) (bool, error)) (*Topology, *mockResolver) {
 		t.Helper()
 
 		cfg, err := NewConfig(options.Client().SetSRVHostValidator(validator).ApplyURI(uri), nil)
@@ -319,11 +319,11 @@ func TestPollSRVRecordsHostValidator(t *testing.T) {
 	t.Run("14. The validator is consulted when SRV records are rescanned", func(t *testing.T) {
 		var mu sync.Mutex
 		var hosts []string
-		topo, mockRes := newTopology(t, func(host string) bool {
+		topo, mockRes := newTopology(t, func(host string) (bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			hosts = append(hosts, host)
-			return true
+			return true, nil
 		})
 
 		mu.Lock()
@@ -353,32 +353,44 @@ func TestPollSRVRecordsHostValidator(t *testing.T) {
 		})
 	})
 	t.Run("15. A validator that rejects or raises does not raise an error or stop polling", func(t *testing.T) {
-		t.Run("validator returns false", func(t *testing.T) {
-			var reject atomic.Bool
-			topo, mockRes := newTopology(t, func(string) bool { return !reject.Load() })
-			reject.Store(true)
+		cases := []struct {
+			name     string
+			validate func(string) (bool, error)
+		}{
+			{"validator returns false", func(string) (bool, error) { return false, nil }},
+			{"validator panics", func(string) (bool, error) { panic("boom") }},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				// Only the rescan fails: the initial discovery has to succeed to start the topology.
+				var failing atomic.Bool
+				topo, mockRes := newTopology(t, func(host string) (bool, error) {
+					if failing.Load() {
+						return c.validate(host)
+					}
+					return true, nil
+				})
+				failing.Store(true)
 
-			err := topo.Connect()
-			require.NoError(t, err, "Could not Connect to the topology: %v", err)
-			defer func() { _ = topo.Disconnect(context.Background()) }()
+				err := topo.Connect()
+				require.NoError(t, err, "Could not Connect to the topology: %v", err)
+				defer func() { _ = topo.Disconnect(context.Background()) }()
 
-			// Wait until the SRV records have been rescanned more than once to assert that the
-			// rejected host did not stop the polling.
-			deadline := time.Now().Add(10 * time.Second)
-			for atomic.LoadInt32(&mockRes.ranLookup) < 3 && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond * 10)
-			}
-			lookups := atomic.LoadInt32(&mockRes.ranLookup)
-			require.GreaterOrEqual(t, lookups, int32(3), "expected polling to continue, got %d lookups", lookups)
+				// Wait until the SRV records have been rescanned more than once to assert that the
+				// failing host did not stop the polling.
+				deadline := time.Now().Add(10 * time.Second)
+				for atomic.LoadInt32(&mockRes.ranLookup) < 3 && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond * 10)
+				}
+				lookups := atomic.LoadInt32(&mockRes.ranLookup)
+				require.GreaterOrEqual(t, lookups, int32(3), "expected polling to continue, got %d lookups", lookups)
 
-			compareHosts(t, topo.Description().Servers, []string{
-				"localhost.test.build.10gen.cc:27017",
-				"localhost.test.build.10gen.cc:27018",
+				compareHosts(t, topo.Description().Servers, []string{
+					"localhost.test.build.10gen.cc:27017",
+					"localhost.test.build.10gen.cc:27018",
+				})
 			})
-		})
-		t.Run("validator raises", func(t *testing.T) {
-			t.Skip("srvHostValidator is a func(string) bool and cannot raise an error")
-		})
+		}
 	})
 }
 

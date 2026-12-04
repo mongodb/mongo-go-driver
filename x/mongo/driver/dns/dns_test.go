@@ -7,6 +7,7 @@
 package dns
 
 import (
+	"errors"
 	"net"
 	"testing"
 
@@ -172,6 +173,40 @@ func TestParseHosts(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, hosts)
 	})
+}
+
+// TestParseHostsDropsHostOnValidatorFailure checks that a validator that fails
+// on one host, by returning an error or by panicking, does not stop ParseHosts
+// from verifying the others when StopOnErr is not set.
+func TestParseHostsDropsHostOnValidatorFailure(t *testing.T) {
+	r := &Resolver{
+		LookupSRV: func(_, _, _ string) (string, []*net.SRV, error) {
+			return "", []*net.SRV{
+				{Target: "bad.mongodb.com", Port: 27017},
+				{Target: "ok.mongodb.com", Port: 27017},
+			}, nil
+		},
+		LookupTXT: func(string) ([]string, error) { return nil, nil },
+	}
+
+	failures := map[string]func() (bool, error){
+		"returns an error": func() (bool, error) { return false, errors.New("validator failed") },
+		"panics":           func() (bool, error) { panic("boom") },
+	}
+	for name, fail := range failures {
+		t.Run(name, func(t *testing.T) {
+			hosts, err := r.ParseHosts("blogs.mongodb.com", ParseHostsOptions{
+				HostValidator: func(host string) (bool, error) {
+					if host == "bad.mongodb.com" {
+						return fail()
+					}
+					return true, nil
+				},
+			})
+			require.NoError(t, err)
+			require.Equal(t, []string{"ok.mongodb.com:27017"}, hosts)
+		})
+	}
 }
 
 func TestParseHostsNormalizesQueryHostname(t *testing.T) {

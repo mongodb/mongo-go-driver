@@ -247,7 +247,8 @@ func TestNewConfigRejectsSRVOptionsSetAfterApplyURI(t *testing.T) {
 		require.ErrorIs(t, err, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI)
 	})
 	t.Run("srvHostValidator", func(t *testing.T) {
-		_, err := NewConfig(options.Client().ApplyURI(uri).SetSRVHostValidator(func(string) bool { return true }), nil)
+		validator := func(string) (bool, error) { return true, nil }
+		_, err := NewConfig(options.Client().ApplyURI(uri).SetSRVHostValidator(validator), nil)
 		require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
 	})
 }

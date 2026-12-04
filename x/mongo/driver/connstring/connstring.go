@@ -123,8 +123,9 @@ type ParseOptions struct {
 	// SRVHostValidator replaces the default verification of resolved SRV host
 	// names with the given callback. It must not be set at the same time as
 	// SRVAllowedHostsSuffix, nor when the URI specifies the
-	// "srvAllowedHostsSuffix" option.
-	SRVHostValidator func(string) bool
+	// "srvAllowedHostsSuffix" option. If the callback returns an error or
+	// panics, parsing fails with an error that wraps a *dns.HostValidatorError.
+	SRVHostValidator func(string) (bool, error)
 }
 
 // ParseAndValidate parses the provided URI into a ConnString object.
@@ -177,11 +178,16 @@ func ParseWithOptions(s string, opts ParseOptions) (*ConnString, error) {
 		// err may quote a component of s, which may carry credentials.
 		var optErr optionError
 		var escapeErr url.EscapeError
+		var validatorErr *dns.HostValidatorError
 		switch {
 		case errors.As(err, &optErr):
 			return nil, ErrInvalidOption
 		case errors.As(err, &escapeErr):
 			return nil, ErrInvalidPercentEncoding
+		case errors.As(err, &validatorErr):
+			// The message holds no part of s, only the host name that DNS returned
+			// and what the validator reported, so it is safe to report.
+			return nil, fmt.Errorf("%w: %w", ErrInvalidConnString, validatorErr)
 		default:
 			return nil, ErrInvalidConnString
 		}
