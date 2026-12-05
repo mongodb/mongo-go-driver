@@ -165,7 +165,20 @@ func sanitizeParseError(err error) error {
 	case dnsRecordErr != nil:
 		return fmt.Errorf("error parsing uri: %w", dnsRecordErr)
 	case errors.As(err, &optErr):
-		return optErr.sanitized()
+		// optErr.key is the raw key from the connection string, so report it
+		// only by its canonical spelling in reportableOptionKeys, and never
+		// return optErr itself.
+		name, named := reportableOptionKeys[optErr.key]
+		switch {
+		case optErr.reason == "" && !named:
+			return ErrInvalidOption
+		case optErr.reason == "":
+			return fmt.Errorf("%w %q", ErrInvalidOption, name)
+		case !named:
+			return fmt.Errorf("%w: %s", ErrInvalidOption, optErr.reason)
+		default:
+			return fmt.Errorf("%w %q: %s", ErrInvalidOption, name, optErr.reason)
+		}
 	case errors.As(err, &encErr):
 		return fmt.Errorf("%w in %s", ErrInvalidPercentEncoding, encErr.component)
 	case errors.As(err, &parseErr):
@@ -275,21 +288,6 @@ func (e optionError) Error() string {
 		return "invalid option"
 	}
 	return "invalid option: " + e.reason
-}
-
-// sanitized returns the error Parse reports for e.
-func (e optionError) sanitized() error {
-	name, named := reportableOptionKeys[e.key]
-	switch {
-	case e.reason == "" && !named:
-		return ErrInvalidOption
-	case e.reason == "":
-		return fmt.Errorf("%w %q", ErrInvalidOption, name)
-	case !named:
-		return fmt.Errorf("%w: %s", ErrInvalidOption, e.reason)
-	default:
-		return fmt.Errorf("%w %q: %s", ErrInvalidOption, name, e.reason)
-	}
 }
 
 // asOptionError returns err if it is an optionError, and an optionError for an
