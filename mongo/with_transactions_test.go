@@ -713,3 +713,175 @@ func compareVersions(v1 string, v2 string) int {
 
 	return 0
 }
+
+// TestWithTransactionClientTimeout verifies that the Client's Timeout bounds
+// WithTransaction retries, and that a Timeout of 0 ("no timeout" per the CSOT
+// specification) does not limit retries. The callbacks never run an operation,
+// so no server is required.
+func TestWithTransactionClientTimeout(t *testing.T) {
+	newSession := func(t *testing.T, timeout time.Duration) *Session {
+		t.Helper()
+
+		client, err := Connect(options.Client().ApplyURI("mongodb://localhost:27017").SetTimeout(timeout))
+		require.NoError(t, err, "Connect error")
+		t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+
+		sess, err := client.StartSession()
+		require.NoError(t, err, "StartSession error")
+		t.Cleanup(func() { sess.EndSession(context.Background()) })
+
+		return sess
+	}
+
+	transientErr := CommandError{
+		Name:   "test error",
+		Labels: []string{driver.TransientTransactionError},
+	}
+
+	t.Run("zero timeout retries transient errors", func(t *testing.T) {
+		sess := newSession(t, 0)
+
+		calls := 0
+		res, err := sess.WithTransaction(context.Background(), func(context.Context) (any, error) {
+			calls++
+			if calls < 3 {
+				return nil, transientErr
+			}
+			return "ok", nil
+		})
+		assert.NoError(t, err, "WithTransaction error")
+		assert.Equal(t, "ok", res, "unexpected WithTransaction result")
+		assert.Equal(t, 3, calls, "expected the callback to be retried until it succeeds")
+	})
+
+	t.Run("non-zero timeout is enforced", func(t *testing.T) {
+		sess := newSession(t, 50*time.Millisecond)
+
+		calls := 0
+		_, err := sess.WithTransaction(context.Background(), func(context.Context) (any, error) {
+			calls++
+			return nil, transientErr
+		})
+		assert.True(t, IsTimeout(err), "expected a timeout error, got %v", err)
+
+		var cmdErr CommandError
+		assert.True(t, errors.As(err, &cmdErr), "expected error to wrap %T, got %v", cmdErr, err)
+		assert.Greater(t, calls, 1, "expected the callback to be retried before timing out")
+	})
+}
+
+// TestConvenientTransactionsZeroTimeout verifies against a server that
+// WithTransaction keeps retrying when the Client's Timeout is 0, which means
+// "no timeout" per the CSOT specification.
+func TestConvenientTransactionsZeroTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	if os.Getenv("DOCKER_RUNNING") != "" {
+		t.Skip("skipping test in docker environment")
+	}
+
+	client := setupConvenientTransactions(t, options.Client().SetTimeout(0))
+	defer func() { _ = client.Disconnect(bgCtx) }()
+
+	version, err := getServerVersion(client.Database("admin"))
+	require.NoError(t, err, "getServerVersion error")
+	if compareVersions(version, "4.4") < 0 {
+		t.Skip("skipping server versions < 4.4, which do not support failCommand errorLabels")
+	}
+
+	db := client.Database("TestConvenientTransactionsZeroTimeout")
+	dbAdmin := client.Database("admin")
+	defer func() { _ = db.Drop(bgCtx) }()
+
+	// setFailPoint configures a failCommand fail point that triggers twice, so
+	// WithTransaction must retry at least twice to succeed.
+	setFailPoint := func(t *testing.T, data bson.D) {
+		t.Helper()
+
+		err := dbAdmin.RunCommand(bgCtx, bson.D{
+			{"configureFailPoint", "failCommand"},
+			{"mode", bson.D{{"times", 2}}},
+			{"data", data},
+		}).Err()
+		require.NoError(t, err, "error setting fail point")
+
+		t.Cleanup(func() {
+			err := dbAdmin.RunCommand(bgCtx, bson.D{
+				{"configureFailPoint", "failCommand"},
+				{"mode", "off"},
+			}).Err()
+			assert.NoError(t, err, "error turning off fail point")
+		})
+	}
+
+	// newCollection creates the collection up front because implicit
+	// collection creation is not allowed in transactions on server versions
+	// <= 4.2.
+	newCollection := func(t *testing.T) *Collection {
+		t.Helper()
+
+		coll := db.Collection(t.Name())
+		err := db.RunCommand(bgCtx, bson.D{{"create", coll.Name()}}).Err()
+		require.NoError(t, err, "error creating collection")
+		t.Cleanup(func() { _ = coll.Drop(bgCtx) })
+
+		return coll
+	}
+
+	t.Run("callback transient transaction errors are retried", func(t *testing.T) {
+		coll := newCollection(t)
+		setFailPoint(t, bson.D{
+			{"failCommands", bson.A{"insert"}},
+			{"errorCode", 112}, // WriteConflict
+			{"errorLabels", bson.A{driver.TransientTransactionError}},
+		})
+
+		sess, err := client.StartSession()
+		require.NoError(t, err, "StartSession error")
+		defer sess.EndSession(context.Background())
+
+		calls := 0
+		_, err = sess.WithTransaction(context.Background(), func(ctx context.Context) (any, error) {
+			calls++
+			_, err := coll.InsertOne(ctx, bson.D{{"x", 1}})
+			return nil, err
+		})
+		assert.NoError(t, err, "WithTransaction error")
+		assert.Equal(t, 3, calls, "expected the callback to be retried until the fail point is exhausted")
+
+		count, err := coll.CountDocuments(bgCtx, bson.D{})
+		require.NoError(t, err, "CountDocuments error")
+		assert.Equal(t, int64(1), count, "expected exactly one committed document")
+	})
+
+	t.Run("unknown transaction commit results are retried", func(t *testing.T) {
+		coll := newCollection(t)
+		// Use a non-retryable error code with only the
+		// UnknownTransactionCommitResult label so that the driver's retryable
+		// write logic does not retry the commit internally. That forces the
+		// retries to happen in the WithTransaction commit loop under test.
+		setFailPoint(t, bson.D{
+			{"failCommands", bson.A{"commitTransaction"}},
+			{"errorCode", 8}, // UnknownError
+			{"errorLabels", bson.A{driver.UnknownTransactionCommitResult}},
+		})
+
+		sess, err := client.StartSession()
+		require.NoError(t, err, "StartSession error")
+		defer sess.EndSession(context.Background())
+
+		calls := 0
+		_, err = sess.WithTransaction(context.Background(), func(ctx context.Context) (any, error) {
+			calls++
+			_, err := coll.InsertOne(ctx, bson.D{{"x", 1}})
+			return nil, err
+		})
+		assert.NoError(t, err, "WithTransaction error")
+		assert.Equal(t, 1, calls, "expected only the commit to be retried, not the callback")
+
+		count, err := coll.CountDocuments(bgCtx, bson.D{})
+		require.NoError(t, err, "CountDocuments error")
+		assert.Equal(t, int64(1), count, "expected exactly one committed document")
+	})
+}
