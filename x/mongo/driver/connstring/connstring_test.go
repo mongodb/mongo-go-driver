@@ -8,7 +8,9 @@ package connstring_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/internal/require"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 )
 
 func TestAppName(t *testing.T) {
@@ -839,5 +842,39 @@ func TestCredentialDisclosureCorpus(t *testing.T) {
 					"%s error for %q disclosed a percent-encoded credential", result.api, testCase.URI)
 			})
 		}
+	}
+}
+
+func TestParseWithOptionsReportsHostValidatorFailure(t *testing.T) {
+	original := dns.DefaultResolver
+	dns.DefaultResolver = &dns.Resolver{
+		LookupSRV: func(_, _, _ string) (string, []*net.SRV, error) {
+			return "", []*net.SRV{{Target: "cluster.mongodb.com", Port: 27017}}, nil
+		},
+		LookupTXT: func(string) ([]string, error) { return nil, nil },
+	}
+	t.Cleanup(func() { dns.DefaultResolver = original })
+
+	errValidator := errors.New("validator failed")
+	cases := []struct {
+		name      string
+		validator func(string) (bool, error)
+		wantText  string
+	}{
+		{"error", func(string) (bool, error) { return false, errValidator }, "validator failed"},
+		{"panic", func(string) (bool, error) { panic("boom") }, "srvHostValidator panicked"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := connstring.ParseWithOptions("mongodb+srv://user:s3cret@blogs.mongodb.com",
+				connstring.ParseOptions{SRVHostValidator: c.validator})
+
+			require.ErrorIs(t, err, connstring.ErrInvalidConnString)
+			var validatorErr *dns.HostValidatorError
+			require.ErrorAs(t, err, &validatorErr)
+			require.ErrorContains(t, err, c.wantText)
+			// The URI carries a credential that the error must not reveal.
+			require.NotContains(t, err.Error(), "s3cret")
+		})
 	}
 }
