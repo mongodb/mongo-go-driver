@@ -178,7 +178,7 @@ func TestInitialDNSSeedlistDiscoveryProse(t *testing.T) {
 				var validatorErr *dns.HostValidatorError
 				require.ErrorAs(t, err, &validatorErr)
 				require.Equal(t, "cluster.mongodb.com", validatorErr.Host)
-				require.Equal(t, c.wantPanicked, validatorErr.Panicked)
+				require.Equal(t, c.wantPanicked, validatorErr.Panic != nil)
 				if c.wantIs != nil {
 					require.ErrorIs(t, err, c.wantIs, "expected the error to be wrapped")
 				}

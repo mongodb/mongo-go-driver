@@ -215,19 +215,13 @@ type HostValidatorError struct {
 	Host string
 	// Err is the error returned by the validator. It is nil if the validator panicked.
 	Err error
-	// Panic is the value the validator panicked with, if Panicked is true.
+	// Panic is the value the validator panicked with.
 	Panic any
-	// Panicked reports whether the validator panicked.
-	Panicked bool
 }
 
 // Error implements the error interface.
 func (e *HostValidatorError) Error() string {
-	if e.Panicked {
-		if e.Panic == nil {
-			return fmt.Sprintf("srvHostValidator panicked while validating host %q: panic(nil)", e.Host)
-		}
-
+	if e.Panic != nil {
 		return fmt.Sprintf("srvHostValidator panicked while validating host %q: %v", e.Host, e.Panic)
 	}
 
@@ -244,21 +238,13 @@ func validateSRVResult(recordFromSRV, inputHostName string, opts ParseHostsOptio
 		// A panic in the user-supplied validator is converted into an error, so that a faulty
 		// validator is reported instead of unwinding through the SRV polling goroutine, which
 		// would silently end polling.
-		//
-		// Track whether the validator returned instead of testing recover() != nil: recover
-		// returns nil for panic(nil) when GODEBUG=panicnil=1 or the main module declares Go 1.20
-		// or older, and such a panic would be reported as a rejection.
-		returned := false
 		defer func() {
-			if returned {
-				return
+			if r := recover(); r != nil {
+				err = &HostValidatorError{Host: recordFromSRV, Panic: r}
 			}
-
-			err = &HostValidatorError{Host: recordFromSRV, Panic: recover(), Panicked: true}
 		}()
 
 		valid, validatorErr := opts.HostValidator(recordFromSRV)
-		returned = true
 		if validatorErr != nil {
 			return &HostValidatorError{Host: recordFromSRV, Err: validatorErr}
 		}
