@@ -23,6 +23,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/auth"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/description"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/ocsp"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/session"
 )
@@ -45,6 +46,8 @@ type Config struct {
 	ServerMonitor          *event.ServerMonitor
 	SRVMaxHosts            int
 	SRVServiceName         string
+	SRVAllowedHostsSuffix  string
+	SRVHostValidator       func(string) (bool, error)
 	LoadBalanced           bool
 	logger                 *logger.Logger
 }
@@ -241,6 +244,18 @@ func NewAuthenticatorConfig(authenticator driver.Authenticator, clientOpts ...Au
 		cfgp.SRVServiceName = *opts.SRVServiceName
 	}
 
+	if opts.SRVAllowedHostsSuffix != nil {
+		suffix, err := dns.NormalizeSRVAllowedHostsSuffix(*opts.SRVAllowedHostsSuffix)
+		if err != nil {
+			return nil, err
+		}
+		cfgp.SRVAllowedHostsSuffix = suffix
+	}
+
+	if opts.SRVHostValidator != nil {
+		cfgp.SRVHostValidator = opts.SRVHostValidator
+	}
+
 	if opts.SRVMaxHosts != nil {
 		cfgp.SRVMaxHosts = *opts.SRVMaxHosts
 	}
@@ -320,9 +335,11 @@ func NewAuthenticatorConfig(authenticator driver.Authenticator, clientOpts ...Au
 
 			if driverInfo != nil {
 				if di := driverInfo.Load(); di != nil {
-					handshakeOpts.OuterLibraryName = di.Name
-					handshakeOpts.OuterLibraryVersion = di.Version
-					handshakeOpts.OuterLibraryPlatform = di.Platform
+					handshakeOpts.OuterLibrary = &auth.OuterLibrary{
+						Name:     di.Name,
+						Version:  di.Version,
+						Platform: di.Platform,
+					}
 				}
 			}
 
@@ -339,9 +356,11 @@ func NewAuthenticatorConfig(authenticator driver.Authenticator, clientOpts ...Au
 
 			if driverInfo != nil {
 				if di := driverInfo.Load(); di != nil {
-					op = op.OuterLibraryName(di.Name).
-						OuterLibraryVersion(di.Version).
-						OuterLibraryPlatform(di.Platform)
+					op = op.OuterLibrary(&operation.OuterLibraryInfo{
+						Name:     di.Name,
+						Version:  di.Version,
+						Platform: di.Platform,
+					})
 				}
 			}
 
