@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/internal/assert"
 	"go.mongodb.org/mongo-driver/v2/internal/integration/mtest"
 	"go.mongodb.org/mongo-driver/v2/internal/mongoutil"
 	"go.mongodb.org/mongo-driver/v2/internal/require"
@@ -58,7 +57,7 @@ func TestSearchIndexProse(t *testing.T) {
 		doc := requireSearchIndex(mt, view, searchName, searchIndexQueryable())
 
 		actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
-		assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
+		require.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 	})
 
 	mt.Run("case 2: Driver can successfully create multiple indexes in batch", func(mt *mtest.T) {
@@ -96,10 +95,10 @@ func TestSearchIndexProse(t *testing.T) {
 
 			doc := requireSearchIndex(mt, view, *args.Name, searchIndexQueryable())
 
-			assert.Equal(mt, *args.Name, requireSearchIndexString(mt, doc, "name"), "unmatched name")
+			require.Equal(mt, *args.Name, requireSearchIndexString(mt, doc, "name"), "unmatched name")
 
 			actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
-			assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
+			require.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 		}
 	})
 
@@ -194,11 +193,11 @@ func TestSearchIndexProse(t *testing.T) {
 			doc := requireSearchIndex(mt, view, searchName, searchIndexQueryable())
 
 			actual := requireSearchIndexBool(mt, doc, "latestDefinition", "mappings", "dynamic")
-			assert.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
+			require.False(mt, actual, "expected latestDefinition.mappings.dynamic to be false")
 		})
 
 	case7CollName, err := uuid.New()
-	assert.NoError(mt, err, "failed to create random collection name for case #7")
+	require.NoError(mt, err, "failed to create random collection name for case #7")
 
 	mt.RunOpts("case 7: Driver can successfully handle search index types when creating indexes",
 		mtest.NewOptions().CollectionName(case7CollName.String()),
@@ -220,7 +219,7 @@ func TestSearchIndexProse(t *testing.T) {
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
 			doc := requireSearchIndex(mt, view, indexName, searchIndexQueryable())
-			assert.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
+			require.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 
 			indexName = "test-search-index-case7-explicit"
 			opts = options.SearchIndexes().SetName(indexName).SetType("search")
@@ -232,7 +231,7 @@ func TestSearchIndexProse(t *testing.T) {
 			require.Equal(mt, indexName, index, "unmatched name")
 
 			doc = requireSearchIndex(mt, view, indexName, searchIndexQueryable())
-			assert.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
+			require.Equal(mt, "search", requireSearchIndexString(mt, doc, "type"))
 
 			indexName = "test-search-index-case7-vector"
 			type vectorDefinitionField struct {
@@ -256,11 +255,11 @@ func TestSearchIndexProse(t *testing.T) {
 			require.NoError(mt, err, "failed to create index")
 			require.Equal(mt, indexName, index, "unmatched name")
 			doc = requireSearchIndex(mt, view, indexName, searchIndexQueryable())
-			assert.Equal(mt, "vectorSearch", requireSearchIndexString(mt, doc, "type"))
+			require.Equal(mt, "vectorSearch", requireSearchIndexString(mt, doc, "type"))
 		})
 
 	case8CollName, err := uuid.New()
-	assert.NoError(mt, err, "failed to create random collection name for case #8")
+	require.NoError(mt, err, "failed to create random collection name for case #8")
 
 	mt.RunOpts("case 8: Driver requires explicit type to create a vector search index",
 		mtest.NewOptions().CollectionName(case8CollName.String()),
@@ -291,7 +290,7 @@ func TestSearchIndexProse(t *testing.T) {
 				},
 				Options: opts,
 			})
-			assert.ErrorContains(mt, err, "Attribute mappings missing")
+			require.ErrorContains(mt, err, "Attribute mappings missing")
 		})
 
 	mt.Run("case 9: Drivers use server default for unspecified name (`default`) and type (`search`)", func(mt *mtest.T) {
