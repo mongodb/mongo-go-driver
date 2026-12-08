@@ -44,6 +44,22 @@ var (
 	// parent domain of the URI host name.
 	ErrSRVDomainMismatch = errors.New("domain suffix from SRV record not matched input domain")
 
+	// ErrInvalidSRVHostname reports that the URI host name of a "mongodb+srv"
+	// URI could not be normalized as a domain name.
+	ErrInvalidSRVHostname = errors.New("URI host name is not a valid domain name")
+
+	// ErrInvalidSRVTarget reports that an SRV record target could not be
+	// normalized as a domain name.
+	ErrInvalidSRVTarget = errors.New("SRV record target is not a valid domain name")
+
+	// ErrSRVTargetRejected reports that the srvHostValidator rejected an SRV
+	// record target.
+	ErrSRVTargetRejected = errors.New("SRV record target was rejected by the srvHostValidator")
+
+	// ErrSRVTargetNotAllowed reports that an SRV record target is not a
+	// subdomain of the srvAllowedHostsSuffix.
+	ErrSRVTargetNotAllowed = errors.New("SRV record target is not a subdomain of the srvAllowedHostsSuffix")
+
 	// ErrMultipleTXTRecords reports that the URI host name has more than one TXT
 	// record.
 	ErrMultipleTXTRecords = errors.New("multiple records from TXT not supported")
@@ -175,7 +191,7 @@ func (r *Resolver) fetchSeedlistFromSRV(host string, opts ParseHostsOptions) ([]
 
 	normalizedHost, err := normalizeHostname(host)
 	if err != nil {
-		return nil, fmt.Errorf("error normalizing SRV hostname %q: %w", host, err)
+		return nil, fmt.Errorf("%w: %q: %w", ErrInvalidSRVHostname, host, err)
 	}
 
 	parsedHosts := make([]string, 0, len(addresses))
@@ -183,7 +199,7 @@ func (r *Resolver) fetchSeedlistFromSRV(host string, opts ParseHostsOptions) ([]
 		normalizedTarget, err := normalizeHostname(address.Target)
 		if err != nil {
 			if opts.StopOnErr {
-				return nil, fmt.Errorf("error normalizing SRV record target %q: %w", address.Target, err)
+				return nil, fmt.Errorf("%w: %q: %w", ErrInvalidSRVTarget, address.Target, err)
 			}
 			continue
 		}
@@ -301,15 +317,15 @@ func validateSRVResult(recordFromSRV, inputHostName string, opts ParseHostsOptio
 			return &HostValidatorError{Host: recordFromSRV, Err: validatorErr}
 		}
 		if !valid {
-			return fmt.Errorf("host %q was rejected by the srvHostValidator", recordFromSRV)
+			return fmt.Errorf("%w: %q", ErrSRVTargetRejected, recordFromSRV)
 		}
 		return nil
 	}
 
 	if opts.AllowedHostsSuffix != "" {
 		if !strings.HasSuffix(recordFromSRV, "."+opts.AllowedHostsSuffix) {
-			return fmt.Errorf("host %q is not a subdomain of srvAllowedHostsSuffix %q",
-				recordFromSRV, opts.AllowedHostsSuffix)
+			return fmt.Errorf("%w: host %q, srvAllowedHostsSuffix %q",
+				ErrSRVTargetNotAllowed, recordFromSRV, opts.AllowedHostsSuffix)
 		}
 		return nil
 	}

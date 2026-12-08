@@ -141,6 +141,21 @@ func TestParseDNSRecordErrors(t *testing.T) {
 			wantMsg: "error parsing uri: domain suffix from SRV record not matched input domain",
 		},
 		{
+			// A label that starts with "xn---" is not valid punycode.
+			name:    "URI host that is not a valid domain name",
+			uri:     "mongodb+srv://xn---" + errorsTestSecret + ".example.com/",
+			srv:     validSRV,
+			want:    []error{ErrInvalidConnString, dns.ErrInvalidSRVHostname},
+			wantMsg: "error parsing uri: invalid connection string: URI host name is not a valid domain name",
+		},
+		{
+			name:    "SRV record target that is not a valid domain name",
+			uri:     "mongodb+srv://cluster.example.com/",
+			srv:     []*net.SRV{{Target: "xn---" + errorsTestSecret + ".example.com.", Port: 27017}},
+			want:    []error{dns.ErrInvalidSRVTarget},
+			wantMsg: "error parsing uri: SRV record target is not a valid domain name",
+		},
+		{
 			name:    "invalid host in an SRV record",
 			uri:     "mongodb+srv://cluster.example.com/",
 			srv:     []*net.SRV{{Target: errorsTestSecret + "%zz.example.com.", Port: 27017}},
@@ -224,6 +239,26 @@ func TestParseSRVHostValidationErrors(t *testing.T) {
 			want: []error{ErrInvalidConnString},
 			wantMsg: "error parsing uri: invalid connection string: srvHostValidator returned an error " +
 				`while validating host "host1.example.com": lookup other.example.com: no such host`,
+		},
+		{
+			name:    "validator rejects the target",
+			uri:     "mongodb+srv://cluster.example.com/",
+			opts:    ParseOptions{SRVHostValidator: func(string) (bool, error) { return false, nil }},
+			want:    []error{dns.ErrSRVTargetRejected},
+			wantMsg: "error parsing uri: SRV record target was rejected by the srvHostValidator",
+		},
+		{
+			name:    "target outside the suffix in the URI",
+			uri:     "mongodb+srv://cluster.example.com/?srvAllowedHostsSuffix=" + suffix,
+			want:    []error{dns.ErrSRVTargetNotAllowed},
+			wantMsg: "error parsing uri: SRV record target is not a subdomain of the srvAllowedHostsSuffix",
+		},
+		{
+			name:    "target outside the suffix option",
+			uri:     "mongodb+srv://cluster.example.com/",
+			opts:    ParseOptions{SRVAllowedHostsSuffix: &suffix},
+			want:    []error{dns.ErrSRVTargetNotAllowed},
+			wantMsg: "error parsing uri: SRV record target is not a subdomain of the srvAllowedHostsSuffix",
 		},
 		{
 			name: "validator panics",

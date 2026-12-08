@@ -220,12 +220,16 @@ func sanitizeParseError(err error) error {
 	srvUsageErr := firstMatch(err,
 		dns.ErrSRVHostCount,
 		dns.ErrSRVPort,
+		dns.ErrInvalidSRVHostname,
 		ErrSRVHostValidatorWithNonSRVURI,
 		ErrSRVAllowedHostsSuffixWithNonSRVURI,
 		ErrSRVAllowedHostsSuffixWithHostValidator)
 	dnsRecordErr := firstMatch(err,
 		dns.ErrSRVDomainLevels,
 		dns.ErrSRVDomainMismatch,
+		dns.ErrInvalidSRVTarget,
+		dns.ErrSRVTargetRejected,
+		dns.ErrSRVTargetNotAllowed,
 		dns.ErrMultipleTXTRecords,
 		dns.ErrInvalidTXTRecord,
 		dns.ErrTXTOptionNotAllowed)
