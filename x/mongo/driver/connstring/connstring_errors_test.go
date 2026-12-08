@@ -82,7 +82,7 @@ func TestParseDNSLookupErrors(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := parseWithResolver(newErrorsTestResolver(nil, test.dnsErr, nil), uri)
+			_, err := parseWithResolver(newErrorsTestResolver(nil, test.dnsErr, nil), uri, ParseOptions{})
 			require.EqualError(t, err, test.wantMsg)
 			requireNoSecret(t, err)
 			assert.False(t, errors.Is(err, ErrInvalidConnString),
@@ -181,7 +181,98 @@ func TestParseDNSRecordErrors(t *testing.T) {
 				t.Skipf("not applicable on %s", runtime.GOOS)
 			}
 
-			_, err := parseWithResolver(newErrorsTestResolver(test.srv, nil, test.txt), test.uri)
+			_, err := parseWithResolver(newErrorsTestResolver(test.srv, nil, test.txt), test.uri, ParseOptions{})
+			for _, want := range test.want {
+				require.ErrorIs(t, err, want)
+			}
+			require.EqualError(t, err, test.wantMsg)
+			requireNoSecret(t, err)
+		})
+	}
+}
+
+// TestParseSRVHostValidationErrors verifies the errors reported for the
+// srvAllowedHostsSuffix and srvHostValidator options.
+func TestParseSRVHostValidationErrors(t *testing.T) {
+	validSRV := []*net.SRV{{Target: "host1.example.com.", Port: 27017}}
+	suffix := errorsTestSecret + ".example.com"
+
+	tests := []struct {
+		name    string
+		uri     string
+		opts    ParseOptions
+		want    []error
+		wantMsg string
+	}{
+		{
+			name: "validator returns an error",
+			uri:  "mongodb+srv://cluster.example.com/",
+			opts: ParseOptions{SRVHostValidator: func(string) (bool, error) {
+				return false, errors.New("validator failed")
+			}},
+			want: []error{ErrInvalidConnString},
+			wantMsg: "error parsing uri: invalid connection string: srvHostValidator returned an error " +
+				`while validating host "host1.example.com": validator failed`,
+		},
+		{
+			// The validator case must take precedence over the DNS lookup case.
+			name: "validator returns a DNS error",
+			uri:  "mongodb+srv://cluster.example.com/",
+			opts: ParseOptions{SRVHostValidator: func(string) (bool, error) {
+				return false, &net.DNSError{Err: "no such host", Name: "other.example.com"}
+			}},
+			want: []error{ErrInvalidConnString},
+			wantMsg: "error parsing uri: invalid connection string: srvHostValidator returned an error " +
+				`while validating host "host1.example.com": lookup other.example.com: no such host`,
+		},
+		{
+			name: "validator panics",
+			uri:  "mongodb+srv://cluster.example.com/",
+			opts: ParseOptions{SRVHostValidator: func(string) (bool, error) {
+				panic("validator panicked")
+			}},
+			want: []error{ErrInvalidConnString},
+			wantMsg: "error parsing uri: invalid connection string: srvHostValidator panicked " +
+				`while validating host "host1.example.com": validator panicked`,
+		},
+		{
+			name:    "validator with a non-SRV URI",
+			uri:     "mongodb://" + errorsTestSecret + "/",
+			opts:    ParseOptions{SRVHostValidator: func(string) (bool, error) { return true, nil }},
+			want:    []error{ErrInvalidConnString, ErrSRVHostValidatorWithNonSRVURI},
+			wantMsg: "error parsing uri: invalid connection string: srvHostValidator can only be used with an SRV URI",
+		},
+		{
+			name:    "suffix option with a non-SRV URI",
+			uri:     "mongodb://" + errorsTestSecret + "/",
+			opts:    ParseOptions{SRVAllowedHostsSuffix: &suffix},
+			want:    []error{ErrInvalidConnString, ErrSRVAllowedHostsSuffixWithNonSRVURI},
+			wantMsg: "error parsing uri: invalid connection string: srvAllowedHostsSuffix can only be used with an SRV URI",
+		},
+		{
+			name:    "suffix in the URI with a validator",
+			uri:     "mongodb+srv://cluster.example.com/?srvAllowedHostsSuffix=" + suffix,
+			opts:    ParseOptions{SRVHostValidator: func(string) (bool, error) { return true, nil }},
+			want:    []error{ErrInvalidConnString, ErrSRVAllowedHostsSuffixWithHostValidator},
+			wantMsg: "error parsing uri: invalid connection string: srvAllowedHostsSuffix cannot be used with srvHostValidator",
+		},
+		{
+			name:    "suffix in a non-SRV URI",
+			uri:     "mongodb://localhost/?srvAllowedHostsSuffix=" + suffix,
+			want:    []error{ErrInvalidOption},
+			wantMsg: `error parsing uri: invalid option "srvAllowedHostsSuffix": requires the "mongodb+srv" scheme`,
+		},
+		{
+			name:    "invalid suffix in the URI",
+			uri:     "mongodb+srv://cluster.example.com/?srvAllowedHostsSuffix=" + errorsTestSecret,
+			want:    []error{ErrInvalidOption},
+			wantMsg: `error parsing uri: invalid option "srvAllowedHostsSuffix": invalid value`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := parseWithResolver(newErrorsTestResolver(validSRV, nil, nil), test.uri, test.opts)
 			for _, want := range test.want {
 				require.ErrorIs(t, err, want)
 			}

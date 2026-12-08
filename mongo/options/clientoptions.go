@@ -35,6 +35,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/auth"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/wiremessage"
 )
 
@@ -309,6 +310,8 @@ type ClientOptions struct {
 	ServerSelectionTimeout            *time.Duration
 	SRVMaxHosts                       *int
 	SRVServiceName                    *string
+	SRVAllowedHostsSuffix             *string
+	SRVHostValidator                  func(string) (bool, error)
 	Timeout                           *time.Duration
 	TLSConfig                         *tls.Config
 	WriteConcern                      *writeconcern.WriteConcern
@@ -341,6 +344,18 @@ type ClientOptions struct {
 
 	connString *connstring.ConnString
 	err        error
+
+	// srvApplied records the SRV host verification options that were set when ApplyURI
+	// resolved the SRV records of an SRV URI, so that Validate can tell if they were set
+	// after ApplyURI. It is nil if the URI is not an SRV URI.
+	srvApplied *srvAppliedState
+}
+
+// srvAppliedState holds the SRV host verification options that were set when
+// ApplyURI was called.
+type srvAppliedState struct {
+	validatorSet bool
+	suffix       *string
 }
 
 // Client creates a new ClientOptions instance.
@@ -352,7 +367,23 @@ func Client() *ClientOptions {
 }
 
 func setURIOpts(uri string, opts *ClientOptions) error {
-	connString, err := connstring.ParseAndValidate(uri)
+	if opts.SRVHostValidator != nil {
+		if opts.SRVAllowedHostsSuffix != nil {
+			return connstring.ErrSRVAllowedHostsSuffixWithHostValidator
+		}
+		if !strings.HasPrefix(uri, connstring.SchemeMongoDBSRV+"://") {
+			return connstring.ErrSRVHostValidatorWithNonSRVURI
+		}
+	}
+
+	if opts.SRVAllowedHostsSuffix != nil && !strings.HasPrefix(uri, connstring.SchemeMongoDBSRV+"://") {
+		return connstring.ErrSRVAllowedHostsSuffixWithNonSRVURI
+	}
+
+	connString, err := connstring.ParseAndValidateWithOptions(uri, connstring.ParseOptions{
+		SRVAllowedHostsSuffix: opts.SRVAllowedHostsSuffix,
+		SRVHostValidator:      opts.SRVHostValidator,
+	})
 	if err != nil {
 		return err
 	}
@@ -491,6 +522,10 @@ func setURIOpts(uri string, opts *ClientOptions) error {
 		opts.SRVServiceName = &connString.SRVServiceName
 	}
 
+	if connString.SRVAllowedHostsSuffix != "" {
+		opts.SRVAllowedHostsSuffix = &connString.SRVAllowedHostsSuffix
+	}
+
 	if connString.SSL {
 		tlsConfig := new(tls.Config)
 
@@ -584,7 +619,25 @@ func (c *ClientOptions) GetURI() string {
 // error found.
 func (c *ClientOptions) Validate() error {
 	if c.err != nil {
-		return c.err
+		state := c.srvApplied
+		if state == nil {
+			return c.err
+		}
+
+		// The failure may be the very verification that an option set later was meant to
+		// change, so report which options must be set before ApplyURI.
+		var late []error
+		if c.SRVHostValidator != nil && !state.validatorSet {
+			late = append(late, connstring.ErrSRVHostValidatorAfterApplyURI)
+		}
+		if c.SRVAllowedHostsSuffix != nil && (state.suffix == nil || *state.suffix != *c.SRVAllowedHostsSuffix) {
+			late = append(late, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI)
+		}
+		if len(late) == 0 {
+			return c.err
+		}
+
+		return fmt.Errorf("%w (%w)", c.err, errors.Join(late...))
 	}
 
 	// Direct connections cannot be made if multiple hosts are specified or an SRV
@@ -636,6 +689,41 @@ func (c *ClientOptions) Validate() error {
 		}
 		if c.LoadBalanced != nil && *c.LoadBalanced {
 			return connstring.ErrSRVMaxHostsWithLoadBalanced
+		}
+	}
+
+	var srvAllowedHostsSuffix string
+	if c.SRVAllowedHostsSuffix != nil {
+		var err error
+		srvAllowedHostsSuffix, err = dns.NormalizeSRVAllowedHostsSuffix(*c.SRVAllowedHostsSuffix)
+		if err != nil {
+			return err
+		}
+	}
+
+	// Validation for srvHostValidator.
+	if c.SRVHostValidator != nil {
+		if c.SRVAllowedHostsSuffix != nil {
+			return connstring.ErrSRVAllowedHostsSuffixWithHostValidator
+		}
+
+		if c.connString == nil || c.connString.Scheme != connstring.SchemeMongoDBSRV {
+			return connstring.ErrSRVHostValidatorWithNonSRVURI
+		}
+
+		if c.srvApplied == nil || !c.srvApplied.validatorSet {
+			return connstring.ErrSRVHostValidatorAfterApplyURI
+		}
+	}
+
+	// srvAllowedHostsSuffix only has an effect on SRV resolution.
+	if c.SRVAllowedHostsSuffix != nil {
+		if c.connString == nil || c.connString.Scheme != connstring.SchemeMongoDBSRV {
+			return connstring.ErrSRVAllowedHostsSuffixWithNonSRVURI
+		}
+
+		if srvAllowedHostsSuffix != c.connString.SRVAllowedHostsSuffix {
+			return connstring.ErrSRVAllowedHostsSuffixAfterApplyURI
 		}
 	}
 
@@ -774,6 +862,15 @@ func (c *ClientOptions) ApplyURI(uri string) *ClientOptions {
 	}
 
 	c.err = setURIOpts(uri, c)
+
+	c.srvApplied = nil
+	if strings.HasPrefix(uri, connstring.SchemeMongoDBSRV+"://") {
+		c.srvApplied = &srvAppliedState{validatorSet: c.SRVHostValidator != nil}
+		if c.SRVAllowedHostsSuffix != nil {
+			suffix := *c.SRVAllowedHostsSuffix
+			c.srvApplied.suffix = &suffix
+		}
+	}
 
 	return c
 }
@@ -1260,6 +1357,46 @@ func (c *ClientOptions) SetSRVServiceName(srvName string) *ClientOptions {
 	return c
 }
 
+// SetSRVAllowedHostsSuffix specifies a DNS hostname suffix used to validate the
+// hosts returned by SRV lookup, replacing the domain name inferred from the SRV
+// hostname. This can also be set through the "srvAllowedHostsSuffix" URI
+// option. It cannot be used with a non-SRV URI. This function must be called
+// before ApplyURI, which resolves the SRV records, for the suffix to apply to
+// initial SRV discovery. Validate returns an error if the suffix differs from
+// the one that ApplyURI resolved the SRV records with.
+//
+// WARNING: Modifying the default SRV domain name validation can create
+// vulnerabilities.
+func (c *ClientOptions) SetSRVAllowedHostsSuffix(suffix string) *ClientOptions {
+	c.SRVAllowedHostsSuffix = &suffix
+
+	return c
+}
+
+// SetSRVHostValidator specifies a synchronous callback used to verify the hosts
+// returned by SRV lookup. The callback receives the resolved host name, after
+// normalization, and reports whether it is valid, or an error if it cannot
+// tell. It replaces the default verification and cannot be used together with
+// SetSRVAllowedHostsSuffix, nor with a non-SRV URI. This function must be
+// called before ApplyURI, which resolves the SRV records, for the validator to
+// apply to initial SRV discovery. Validate returns an error if it is called
+// after ApplyURI.
+//
+// The callback is invoked while resolving the SRV records, so it should not
+// block. If it returns an error or panics, the panic is recovered and the host
+// is treated as rejected. During initial SRV discovery, this makes ApplyURI
+// record an error, which Validate returns and which wraps the error that the
+// callback returned. During SRV polling, the host is dropped and polling
+// continues.
+//
+// WARNING: Modifying the default SRV domain name validation can create
+// vulnerabilities.
+func (c *ClientOptions) SetSRVHostValidator(validator func(string) (bool, error)) *ClientOptions {
+	c.SRVHostValidator = validator
+
+	return c
+}
+
 // SetDriverInfo configures optional data to include in the handshake's client
 // metadata, delimited by "|" with the driver-generated data. This should be
 // used by libraries wrapping the driver, e.g. ODMs.
@@ -1486,6 +1623,11 @@ func MergeClientOptions(opts ...*ClientOptions) *ClientOptions {
 
 		if opt.connString != nil {
 			c.connString = opt.connString
+		}
+
+		// The state describes the last ApplyURI, whether it succeeded or failed.
+		if opt.err != nil || opt.connString != nil {
+			c.srvApplied = opt.srvApplied
 		}
 	}
 

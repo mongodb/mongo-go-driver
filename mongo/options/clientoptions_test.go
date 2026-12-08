@@ -38,9 +38,25 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 )
 
 var tClientOptions = reflect.TypeOf(&ClientOptions{})
+
+// useSRVResolver makes ApplyURI resolve every SRV URI to the single SRV target,
+// instead of using DNS.
+func useSRVResolver(t *testing.T, target string) {
+	t.Helper()
+
+	original := dns.DefaultResolver
+	dns.DefaultResolver = &dns.Resolver{
+		LookupSRV: func(_, _, _ string) (string, []*net.SRV, error) {
+			return "", []*net.SRV{{Target: target, Port: 27017}}, nil
+		},
+		LookupTXT: func(string) ([]string, error) { return nil, nil },
+	}
+	t.Cleanup(func() { dns.DefaultResolver = original })
+}
 
 func TestClientOptions(t *testing.T) {
 	t.Run("ApplyURI/doesn't overwrite previous errors", func(t *testing.T) {
@@ -362,6 +378,165 @@ func TestClientOptions(t *testing.T) {
 				assert.Equal(t, tc.err, err, "expected error %v when srvMaxHosts > 0, got %v", tc.err, err)
 			})
 		}
+	})
+	t.Run("srvAllowedHostsSuffix validation", func(t *testing.T) {
+		srvURI := &connstring.ConnString{
+			Scheme:                connstring.SchemeMongoDBSRV,
+			SRVAllowedHostsSuffix: "mongodb.com",
+		}
+
+		t.Run("is accepted with an SRV URI and is not modified by Validate", func(t *testing.T) {
+			opts := Client().SetSRVAllowedHostsSuffix(".MongoDB.com.")
+			opts.connString = srvURI
+
+			require.NoError(t, opts.Validate())
+			require.Equal(t, ".MongoDB.com.", *opts.SRVAllowedHostsSuffix,
+				"expected Validate to leave the user-supplied value unchanged")
+		})
+		t.Run("is rejected when it differs from the suffix the SRV records were resolved with", func(t *testing.T) {
+			opts := Client().SetSRVAllowedHostsSuffix(".example.com")
+			opts.connString = srvURI
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI, err,
+				"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixAfterApplyURI, err)
+		})
+		t.Run("is applied only if it is set before ApplyURI", func(t *testing.T) {
+			useSRVResolver(t, "cluster.mongodb.com")
+			const uri = "mongodb+srv://blogs.mongodb.com"
+
+			before := Client().SetSRVAllowedHostsSuffix(".mongodb.com").ApplyURI(uri)
+			require.NoError(t, before.Validate(), "suffix set before ApplyURI")
+
+			after := Client().ApplyURI(uri).SetSRVAllowedHostsSuffix(".mongodb.com")
+			err := after.Validate()
+			require.Equal(t, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI, err,
+				"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixAfterApplyURI, err)
+		})
+		t.Run("set after a failed ApplyURI reports that it must be set before", func(t *testing.T) {
+			useSRVResolver(t, "cluster.example.com")
+			const uri = "mongodb+srv://blogs.mongodb.com"
+
+			err := Client().ApplyURI(uri).SetSRVAllowedHostsSuffix(".example.com").Validate()
+			require.ErrorContains(t, err, "error parsing uri")
+			require.ErrorIs(t, err, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI)
+			require.ErrorIs(t, err, dns.ErrSRVDomainMismatch)
+		})
+		t.Run("is rejected with a non-SRV URI", func(t *testing.T) {
+			testCases := []struct {
+				name string
+				opts *ClientOptions
+			}{
+				{
+					"suffix set after the URI",
+					Client().ApplyURI("mongodb://localhost:27017").SetSRVAllowedHostsSuffix(".mongodb.com"),
+				},
+				{
+					"suffix set before the URI",
+					Client().SetSRVAllowedHostsSuffix(".mongodb.com").ApplyURI("mongodb://localhost:27017"),
+				},
+			}
+			for _, tc := range testCases {
+				t.Run(tc.name, func(t *testing.T) {
+					err := tc.opts.Validate()
+					require.Equal(t, connstring.ErrSRVAllowedHostsSuffixWithNonSRVURI, err,
+						"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixWithNonSRVURI, err)
+				})
+			}
+		})
+	})
+	t.Run("srvHostValidator validation", func(t *testing.T) {
+		validator := func(string) (bool, error) { return true, nil }
+
+		t.Run("9. Throw when both srvAllowedHostsSuffix and srvHostValidator are configured (Validate)", func(t *testing.T) {
+			opts := Client().
+				SetSRVAllowedHostsSuffix(".mongodb.com").
+				SetSRVHostValidator(validator)
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err,
+				"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err)
+		})
+		t.Run("13. Throw when srvHostValidator is used with a non-SRV URI (Validate)", func(t *testing.T) {
+			opts := Client().
+				ApplyURI("mongodb://localhost:27017").
+				SetSRVHostValidator(validator)
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVHostValidatorWithNonSRVURI, err,
+				"expected %v, got %v", connstring.ErrSRVHostValidatorWithNonSRVURI, err)
+		})
+		t.Run("is applied only if it is set before ApplyURI", func(t *testing.T) {
+			useSRVResolver(t, "cluster.mongodb.com")
+			const uri = "mongodb+srv://blogs.mongodb.com"
+
+			before := Client().SetSRVHostValidator(validator).ApplyURI(uri)
+			require.NoError(t, before.Validate(), "validator set before ApplyURI")
+
+			after := Client().ApplyURI(uri).SetSRVHostValidator(validator)
+			err := after.Validate()
+			require.Equal(t, connstring.ErrSRVHostValidatorAfterApplyURI, err,
+				"expected %v, got %v", connstring.ErrSRVHostValidatorAfterApplyURI, err)
+
+			require.NoError(t, MergeClientOptions(before, Client().SetAppName("a")).Validate(), "merged options")
+		})
+		t.Run("set after a failed ApplyURI reports that it must be set before", func(t *testing.T) {
+			useSRVResolver(t, "cluster.example.com")
+			const uri = "mongodb+srv://blogs.mongodb.com"
+
+			err := Client().ApplyURI(uri).SetSRVHostValidator(validator).Validate()
+			require.ErrorContains(t, err, "error parsing uri")
+			require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
+			require.ErrorIs(t, err, dns.ErrSRVDomainMismatch)
+
+			err = MergeClientOptions(Client().ApplyURI(uri), Client().SetSRVHostValidator(validator)).Validate()
+			require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
+		})
+		t.Run("merged options take the SRV state of the last ApplyURI", func(t *testing.T) {
+			useSRVResolver(t, "cluster.mongodb.com")
+			const uri = "mongodb+srv://blogs.mongodb.com"
+
+			first := Client().SetSRVHostValidator(validator).ApplyURI(uri)
+			second := Client().ApplyURI(uri)
+
+			require.NoError(t, MergeClientOptions(second, first).Validate(), "first applied last")
+			err := MergeClientOptions(first, second).Validate()
+			require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
+		})
+		t.Run("a failure that the validator caused has no hint", func(t *testing.T) {
+			useSRVResolver(t, "cluster.mongodb.com")
+
+			err := Client().
+				SetSRVHostValidator(func(string) (bool, error) { return false, nil }).
+				ApplyURI("mongodb+srv://blogs.mongodb.com").
+				Validate()
+			require.ErrorContains(t, err, "error parsing uri")
+			require.NotContains(t, err.Error(), "must be set before ApplyURI")
+		})
+		t.Run("a failure unrelated to the options has no hint", func(t *testing.T) {
+			err := Client().ApplyURI("mongodb+srv://blogs.mongodb.com:27017").Validate()
+			require.ErrorContains(t, err, "error parsing uri")
+			require.NotContains(t, err.Error(), "must be set before ApplyURI")
+		})
+		t.Run("srvHostValidator is reported before the URI is parsed", func(t *testing.T) {
+			opts := Client().
+				SetSRVHostValidator(validator).
+				ApplyURI("mongodb://localhost:27017")
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVHostValidatorWithNonSRVURI, err,
+				"expected %v, got %v", connstring.ErrSRVHostValidatorWithNonSRVURI, err)
+		})
+		t.Run("srvAllowedHostsSuffix with srvHostValidator is reported before the URI is parsed", func(t *testing.T) {
+			opts := Client().
+				SetSRVAllowedHostsSuffix(".mongodb.com").
+				SetSRVHostValidator(validator).
+				ApplyURI("mongodb+srv://blogs.mongodb.com")
+
+			err := opts.Validate()
+			require.Equal(t, connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err,
+				"expected %v, got %v", connstring.ErrSRVAllowedHostsSuffixWithHostValidator, err)
+		})
 	})
 	t.Run("srvMaxHosts validation", func(t *testing.T) {
 		t.Parallel()
@@ -1371,6 +1546,7 @@ func TestApplyURI(t *testing.T) {
 				cmp.Comparer(optionsutil.Equal),
 				cmpopts.SortSlices(stringLess),
 				cmpopts.IgnoreFields(connstring.ConnString{}, "SSLClientCertificateKeyPassword"),
+				cmpopts.IgnoreFields(ClientOptions{}, "srvApplied"),
 				cmpopts.IgnoreFields(http.Client{}, "Transport"),
 			); diff != "" {
 				t.Errorf("URI did not apply correctly: (-want +got)\n%s", diff)
