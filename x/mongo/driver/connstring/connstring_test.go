@@ -743,36 +743,205 @@ func TestImplicitTLS(t *testing.T) {
 	}
 }
 
-// TestParseErrorsDoNotDiscloseURIContents verifies that a parse error reports
-// only a static class of failure and never quotes the connection string, which
-// may carry credentials.
+// TestParseErrorsDoNotDiscloseURIContents verifies that a parse error names the
+// class of failure, and the faulty component or known option where there is
+// one, but never quotes the connection string, which may carry credentials.
 func TestParseErrorsDoNotDiscloseURIContents(t *testing.T) {
-	const secret = "SENTINELpassword1234"
+	const (
+		secret     = "SENTINELpassword1234"
+		secretUser = "user:" + secret + "@"
+	)
 
 	tests := []struct {
-		name string
-		uri  string
-		want error
+		name    string
+		uri     string
+		want    error
+		wantMsg string
 	}{
+		// Malformed connection string.
 		{
-			name: "invalid percent-encoding in the password",
-			uri:  "mongodb://user:" + secret + "%zz@localhost:27017/",
-			want: connstring.ErrInvalidPercentEncoding,
+			name:    "invalid scheme",
+			uri:     secret + "://" + secretUser + "localhost/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: `error parsing uri: invalid connection string: scheme must be "mongodb" or "mongodb+srv"`,
 		},
 		{
-			name: "invalid option value",
-			uri:  "mongodb://localhost:27017/?maxPoolSize=" + secret,
-			want: connstring.ErrInvalidOption,
+			name:    "unescaped @ sign in user info",
+			uri:     "mongodb://user:" + secret + "@x@localhost/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: unescaped @ sign in user info",
 		},
 		{
-			name: "invalid percent-encoding in an option value",
-			uri:  "mongodb://localhost:27017/?maxPoolSize=%zz",
-			want: connstring.ErrInvalidOption,
+			name:    "query without a slash",
+			uri:     "mongodb://" + secretUser + "localhost?maxPoolSize=1",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: must have a / before the query ?",
 		},
 		{
-			name: "invalid port",
-			uri:  "mongodb://localhost:" + secret + "/",
-			want: connstring.ErrInvalidConnString,
+			name:    "no hosts",
+			uri:     "mongodb://" + secretUser + "/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: must have at least 1 host",
+		},
+
+		// Invalid username or password.
+		{
+			name:    "unescaped slash in username",
+			uri:     "mongodb://us/" + secret + ":pw@localhost/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: unescaped slash in username",
+		},
+		{
+			name:    "unescaped colon in password",
+			uri:     "mongodb://user:" + secret + ":x@localhost/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: unescaped colon in password",
+		},
+		{
+			name:    "unescaped slash in password",
+			uri:     "mongodb://user:" + secret + "/x@localhost/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: unescaped slash in password",
+		},
+		{
+			name:    "invalid percent-encoding in the username",
+			uri:     "mongodb://" + secret + "%zz:pw@localhost/",
+			want:    connstring.ErrInvalidPercentEncoding,
+			wantMsg: "error parsing uri: invalid percent-encoding in username",
+		},
+		{
+			name:    "invalid percent-encoding in the password",
+			uri:     "mongodb://user:" + secret + "%zz@localhost:27017/",
+			want:    connstring.ErrInvalidPercentEncoding,
+			wantMsg: "error parsing uri: invalid percent-encoding in password",
+		},
+
+		// Invalid host, port, or database name.
+		{
+			name:    "invalid percent-encoding in a host",
+			uri:     "mongodb://" + secret + "%zz/",
+			want:    connstring.ErrInvalidPercentEncoding,
+			wantMsg: "error parsing uri: invalid percent-encoding in host",
+		},
+		{
+			name:    "too many colons in a host",
+			uri:     "mongodb://" + secretUser + secret + ":a:b/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: invalid host: too many colons in address",
+		},
+		{
+			name:    "missing bracket in a host",
+			uri:     "mongodb://" + secretUser + "[::1/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: invalid host: missing ']' in address",
+		},
+		{
+			name:    "non-integer port",
+			uri:     "mongodb://localhost:" + secret + "/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: port must be an integer",
+		},
+		{
+			name:    "out-of-range port",
+			uri:     "mongodb://" + secretUser + "localhost:99999/",
+			want:    connstring.ErrInvalidConnString,
+			wantMsg: "error parsing uri: invalid connection string: port must be in the range [1, 65535]",
+		},
+		{
+			name:    "invalid percent-encoding in the database name",
+			uri:     "mongodb://localhost/" + secret + "%zz",
+			want:    connstring.ErrInvalidPercentEncoding,
+			wantMsg: "error parsing uri: invalid percent-encoding in database name",
+		},
+
+		// Invalid option keys.
+		{
+			name:    "option without a value",
+			uri:     "mongodb://localhost/?" + secret,
+			want:    connstring.ErrInvalidOption,
+			wantMsg: "error parsing uri: invalid option: must be a key=value pair",
+		},
+		{
+			name:    "empty option key",
+			uri:     "mongodb://localhost/?=" + secret,
+			want:    connstring.ErrInvalidOption,
+			wantMsg: "error parsing uri: invalid option: key must not be empty",
+		},
+		{
+			name:    "invalid percent-encoding in an option key",
+			uri:     "mongodb://localhost/?" + secret + "%zz=1",
+			want:    connstring.ErrInvalidOption,
+			wantMsg: "error parsing uri: invalid option: invalid percent-encoding in key",
+		},
+		{
+			name:    "invalid percent-encoding in an unknown option's value",
+			uri:     "mongodb://localhost/?" + secret + "=%zz",
+			want:    connstring.ErrInvalidOption,
+			wantMsg: "error parsing uri: invalid option: invalid percent-encoding in value",
+		},
+
+		// Invalid option values.
+		{
+			name:    "invalid option value",
+			uri:     "mongodb://localhost:27017/?maxPoolSize=" + secret,
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "maxPoolSize": invalid value`,
+		},
+		{
+			name:    "option key is reported in its canonical spelling",
+			uri:     "mongodb://localhost:27017/?MAXPOOLSIZE=" + secret,
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "maxPoolSize": invalid value`,
+		},
+		{
+			name:    "invalid percent-encoding in an option value",
+			uri:     "mongodb://localhost:27017/?maxPoolSize=%zz",
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "maxPoolSize": invalid percent-encoding in value`,
+		},
+		{
+			name:    "connect conflicts with directConnection",
+			uri:     "mongodb://" + secretUser + "localhost/?directConnection=true&connect=automatic",
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "connect": conflicts with "directConnection"`,
+		},
+		{
+			name:    "tls and ssl differ",
+			uri:     "mongodb://" + secretUser + "localhost/?tls=true&ssl=false",
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "ssl": tls and ssl options, when both specified, must be equivalent`,
+		},
+		{
+			name:    "srvMaxHosts on a non-SRV URI",
+			uri:     "mongodb://" + secretUser + "localhost/?srvMaxHosts=1",
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "srvMaxHosts": requires the "mongodb+srv" scheme`,
+		},
+		{
+			name:    "empty authSource",
+			uri:     "mongodb://" + secretUser + "localhost/?authSource=",
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "authSource": must not be empty`,
+		},
+		{
+			name:    "authSource other than $external",
+			uri:     "mongodb://localhost/?authMechanism=MONGODB-X509&authSource=" + secret,
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "authSource": must be "$external" for the specified auth mechanism`,
+		},
+		{
+			name:    "unsupported auth mechanism",
+			uri:     "mongodb://localhost/?authMechanism=" + secret,
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "authMechanism": unsupported auth mechanism`,
+		},
+
+		// Invalid authMechanismProperties.
+		{
+			name:    "authMechanismProperties pair without a colon",
+			uri:     "mongodb://localhost/?authMechanism=MONGODB-OIDC&authMechanismProperties=" + secret,
+			want:    connstring.ErrInvalidOption,
+			wantMsg: `error parsing uri: invalid option "authMechanismProperties": each property must be a KEY:value pair`,
 		},
 	}
 
@@ -780,7 +949,38 @@ func TestParseErrorsDoNotDiscloseURIContents(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := connstring.Parse(test.uri)
 			require.ErrorIs(t, err, test.want)
-			require.EqualError(t, err, test.want.Error())
+			require.EqualError(t, err, test.wantMsg)
+			require.NotContains(t, strings.ToLower(err.Error()), strings.ToLower(secret))
+		})
+	}
+}
+
+// TestValidateAuthPropertyErrors verifies that an unsupported
+// authMechanismProperties key is named only if the driver knows it.
+func TestValidateAuthPropertyErrors(t *testing.T) {
+	const secret = "SENTINELpassword1234"
+
+	tests := []struct {
+		name    string
+		uri     string
+		wantMsg string
+	}{
+		{
+			name:    "known property",
+			uri:     "mongodb://localhost/?authMechanism=MONGODB-AWS&authMechanismProperties=SERVICE_NAME:" + secret,
+			wantMsg: `error validating uri: invalid auth property "SERVICE_NAME" for MONGODB-AWS`,
+		},
+		{
+			name:    "unknown property",
+			uri:     "mongodb://user@localhost/?authMechanism=GSSAPI&authMechanismProperties=" + secret + ":x",
+			wantMsg: "error validating uri: invalid auth property for GSSAPI",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := connstring.ParseAndValidate(test.uri)
+			require.EqualError(t, err, test.wantMsg)
 		})
 	}
 }

@@ -14,10 +14,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io/ioutil"
+	"io/fs"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -548,8 +549,8 @@ func setURIOpts(uri string, opts *ClientOptions) error {
 		if connString.SSLClientCertificateKeyFileSet {
 			x509Subject, err = addClientCertFromConcatenatedFile(tlsConfig, connString.SSLClientCertificateKeyFile, keyPasswd)
 		} else if connString.SSLCertificateFileSet || connString.SSLPrivateKeyFileSet {
-			x509Subject, err = addClientCertFromSeparateFiles(tlsConfig, connString.SSLCertificateFile,
-				connString.SSLPrivateKeyFile, keyPasswd)
+			x509Subject, err = addClientCertFromSeparateFiles(tlsConfig, connString.SSLPrivateKeyFile,
+				connString.SSLCertificateFile, keyPasswd)
 		}
 
 		if err != nil {
@@ -787,7 +788,10 @@ func (c *ClientOptions) Validate() error {
 			switch prop {
 			case auth.AllowedHostsProp, auth.EnvironmentProp, auth.ResourceProp:
 			default:
-				return errors.New("auth mechanism property is not valid for MONGODB-OIDC")
+				if connstring.IsReportableAuthMechanismProperty(prop) {
+					return fmt.Errorf("auth mechanism property %q is not valid for %s", prop, auth.MongoDBOIDC)
+				}
+				return fmt.Errorf("auth mechanism property is not valid for %s", auth.MongoDBOIDC)
 			}
 		}
 
@@ -1402,12 +1406,24 @@ func (c *ClientOptions) SetDriverInfo(info *DriverInfo) *ClientOptions {
 	return c
 }
 
+// tlsFileError reports that the TLS file described by desc could not be read.
+// It keeps the operating system's cause, so errors.Is matches errors such as
+// fs.ErrNotExist and fs.ErrPermission, but drops the path, which came from the
+// URI.
+func tlsFileError(desc string, err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("failed to read the %s: %w", desc, pathErr.Err)
+	}
+	return fmt.Errorf("failed to read the %s", desc)
+}
+
 // addCACertFromFile adds a root CA certificate to the configuration given a path
 // to the containing file.
 func addCACertFromFile(cfg *tls.Config, file string) error {
-	data, err := ioutil.ReadFile(file)
+	data, err := os.ReadFile(file)
 	if err != nil {
-		return errors.New("failed to read the TLS CA file")
+		return tlsFileError("TLS CA file", err)
 	}
 
 	if cfg.RootCAs == nil {
@@ -1420,14 +1436,17 @@ func addCACertFromFile(cfg *tls.Config, file string) error {
 	return nil
 }
 
+// addClientCertFromSeparateFiles adds a client certificate to the
+// configuration given the paths to the private key file and the certificate
+// file, and returns the subject name in the first certificate.
 func addClientCertFromSeparateFiles(cfg *tls.Config, keyFile, certFile, keyPassword string) (string, error) {
-	keyData, err := ioutil.ReadFile(keyFile)
+	keyData, err := os.ReadFile(keyFile)
 	if err != nil {
-		return "", errors.New("failed to read the TLS client certificate key file")
+		return "", tlsFileError("TLS private key file", err)
 	}
-	certData, err := ioutil.ReadFile(certFile)
+	certData, err := os.ReadFile(certFile)
 	if err != nil {
-		return "", errors.New("failed to read the TLS client certificate file")
+		return "", tlsFileError("TLS client certificate file", err)
 	}
 
 	keySize := len(keyData)
@@ -1450,9 +1469,9 @@ func addClientCertFromSeparateFiles(cfg *tls.Config, keyFile, certFile, keyPassw
 }
 
 func addClientCertFromConcatenatedFile(cfg *tls.Config, certKeyFile, keyPassword string) (string, error) {
-	data, err := ioutil.ReadFile(certKeyFile)
+	data, err := os.ReadFile(certKeyFile)
 	if err != nil {
-		return "", errors.New("failed to read the TLS client certificate key file")
+		return "", tlsFileError("TLS client certificate key file", err)
 	}
 
 	return addClientCertFromBytes(cfg, data, keyPassword)

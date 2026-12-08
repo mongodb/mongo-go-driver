@@ -14,10 +14,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,10 +61,10 @@ func useSRVResolver(t *testing.T, target string) {
 func TestClientOptions(t *testing.T) {
 	t.Run("ApplyURI/doesn't overwrite previous errors", func(t *testing.T) {
 		uri := "not-mongo-db-uri://"
-		want := errors.New("error parsing uri: invalid connection string")
+		want := errors.New(`error parsing uri: invalid connection string: scheme must be "mongodb" or "mongodb+srv"`)
 		co := Client().ApplyURI(uri).ApplyURI("mongodb://localhost/")
 		got := co.Validate()
-		if !cmp.Equal(got, want, cmp.Comparer(compareErrors)) {
+		if !compareErrors(got, want) {
 			t.Errorf("Did not received expected error. got %v; want %v", got, want)
 		}
 	})
@@ -416,7 +420,7 @@ func TestClientOptions(t *testing.T) {
 			err := Client().ApplyURI(uri).SetSRVAllowedHostsSuffix(".example.com").Validate()
 			require.ErrorContains(t, err, "error parsing uri")
 			require.ErrorIs(t, err, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI)
-			require.ErrorIs(t, err, connstring.ErrInvalidConnString)
+			require.ErrorIs(t, err, dns.ErrSRVDomainMismatch)
 		})
 		t.Run("is rejected with a non-SRV URI", func(t *testing.T) {
 			testCases := []struct {
@@ -483,7 +487,7 @@ func TestClientOptions(t *testing.T) {
 			err := Client().ApplyURI(uri).SetSRVHostValidator(validator).Validate()
 			require.ErrorContains(t, err, "error parsing uri")
 			require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
-			require.ErrorIs(t, err, connstring.ErrInvalidConnString)
+			require.ErrorIs(t, err, dns.ErrSRVDomainMismatch)
 
 			err = MergeClientOptions(Client().ApplyURI(uri), Client().SetSRVHostValidator(validator)).Validate()
 			require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
@@ -849,6 +853,15 @@ func compareTLSConfig(cfg1, cfg2 *tls.Config) bool {
 	return true
 }
 
+// errorPrefix returns the message of err up to its last ": " separator.
+func errorPrefix(err error) string {
+	msg := err.Error()
+	if i := strings.LastIndex(msg, ": "); i >= 0 {
+		return msg[:i]
+	}
+	return msg
+}
+
 func compareErrors(err1, err2 error) bool {
 	if err1 == nil && err2 == nil {
 		return true
@@ -856,6 +869,14 @@ func compareErrors(err1, err2 error) bool {
 
 	if err1 == nil || err2 == nil {
 		return false
+	}
+
+	// The operating system's description of a missing file varies by
+	// platform, so compare such errors by identity and by the text before the
+	// description.
+	if errors.Is(err1, fs.ErrNotExist) || errors.Is(err2, fs.ErrNotExist) {
+		return errors.Is(err1, fs.ErrNotExist) && errors.Is(err2, fs.ErrNotExist) &&
+			errorPrefix(err1) == errorPrefix(err2)
 	}
 
 	var ospe1, ospe2 *os.PathError
@@ -882,7 +903,7 @@ func TestApplyURI(t *testing.T) {
 			name: "ParseError",
 			uri:  "not-mongo-db-uri://",
 			wantopts: &ClientOptions{
-				err: errors.New("error parsing uri: invalid connection string"),
+				err: errors.New(`error parsing uri: invalid connection string: scheme must be "mongodb" or "mongodb+srv"`),
 			},
 		},
 		{
@@ -906,7 +927,7 @@ func TestApplyURI(t *testing.T) {
 			uri:  "mongodb://localhost/?ssl=true&sslCertificateAuthorityFile=testdata/doesntexist",
 			wantopts: &ClientOptions{
 				Hosts: []string{"localhost"},
-				err:   errors.New("failed to read the TLS CA file"),
+				err:   fmt.Errorf("failed to read the TLS CA file: %w", fs.ErrNotExist),
 			},
 		},
 		{
@@ -914,7 +935,7 @@ func TestApplyURI(t *testing.T) {
 			uri:  "mongodb://localhost/?ssl=true&sslClientCertificateKeyFile=testdata/doesntexist",
 			wantopts: &ClientOptions{
 				Hosts: []string{"localhost"},
-				err:   errors.New("failed to read the TLS client certificate key file"),
+				err:   fmt.Errorf("failed to read the TLS client certificate key file: %w", fs.ErrNotExist),
 			},
 		},
 		{
@@ -971,7 +992,7 @@ func TestApplyURI(t *testing.T) {
 			name: "Unescaped slash in username",
 			uri:  "mongodb:///:pwd@localhost",
 			wantopts: &ClientOptions{
-				err: errors.New("error parsing uri: invalid connection string"),
+				err: errors.New("error parsing uri: invalid connection string: unescaped slash in username"),
 			},
 		},
 		{
@@ -1494,7 +1515,7 @@ func TestApplyURI(t *testing.T) {
 			uri:  "mongodb://example.com/?authMechanismProperties=TOKEN_RESOURCE:mongodb://host1%2Chost2",
 			wantopts: &ClientOptions{
 				HTTPClient: httputil.DefaultHTTPClient,
-				err:        errors.New("error parsing uri: invalid option"),
+				err:        errors.New(`error parsing uri: invalid option "authMechanismProperties": each property must be a KEY:value pair`),
 			},
 		},
 	}
@@ -1622,6 +1643,121 @@ func TestValidateDisableCertificateRevocationCheck(t *testing.T) {
 	for _, tc := range allowed {
 		t.Run(tc.name, func(t *testing.T) {
 			require.NoError(t, tc.opts.Validate(), "expected no error")
+		})
+	}
+}
+
+// TestTLSFileReadErrors verifies that a TLS file that cannot be read is
+// reported with the operating system's cause but without its path, which came
+// from the URI.
+func TestTLSFileReadErrors(t *testing.T) {
+	const secret = "SENTINELpassword1234"
+
+	unreadable := filepath.Join(t.TempDir(), secret+".pem")
+	require.NoError(t, os.WriteFile(unreadable, []byte("x"), 0o000))
+	missing := filepath.Join(t.TempDir(), secret+".pem")
+	readable := filepath.Join(t.TempDir(), "readable.pem")
+	require.NoError(t, os.WriteFile(readable, []byte("x"), 0o600))
+
+	// Opening a file without read permission succeeds on Windows and for root.
+	f, openErr := os.Open(unreadable)
+	if openErr == nil {
+		require.NoError(t, f.Close())
+	}
+	permissionsEnforced := errors.Is(openErr, fs.ErrPermission)
+
+	tests := []struct {
+		name       string
+		option     string
+		file       string
+		want       error
+		wantPrefix string
+	}{
+		{
+			name:       "missing CA file",
+			option:     "tlsCAFile",
+			file:       missing,
+			want:       fs.ErrNotExist,
+			wantPrefix: "failed to read the TLS CA file: ",
+		},
+		{
+			name:       "missing client certificate key file",
+			option:     "tlsCertificateKeyFile",
+			file:       missing,
+			want:       fs.ErrNotExist,
+			wantPrefix: "failed to read the TLS client certificate key file: ",
+		},
+		{
+			name:       "missing client certificate file",
+			option:     "tlsPrivateKeyFile=" + url.QueryEscape(readable) + "&tlsCertificateFile",
+			file:       missing,
+			want:       fs.ErrNotExist,
+			wantPrefix: "failed to read the TLS client certificate file: ",
+		},
+		{
+			name:       "missing private key file",
+			option:     "tlsCertificateFile=" + url.QueryEscape(readable) + "&tlsPrivateKeyFile",
+			file:       missing,
+			want:       fs.ErrNotExist,
+			wantPrefix: "failed to read the TLS private key file: ",
+		},
+		{
+			name:       "unreadable CA file",
+			option:     "tlsCAFile",
+			file:       unreadable,
+			want:       fs.ErrPermission,
+			wantPrefix: "failed to read the TLS CA file: ",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if test.file == unreadable && !permissionsEnforced {
+				t.Skip("file permissions are not enforced for this user or platform")
+			}
+
+			uri := "mongodb://localhost/?" + test.option + "=" + url.QueryEscape(test.file)
+			err := Client().ApplyURI(uri).Validate()
+			require.ErrorIs(t, err, test.want)
+			require.True(t, strings.HasPrefix(err.Error(), test.wantPrefix),
+				"expected %q to start with %q", err.Error(), test.wantPrefix)
+			require.NotContains(t, err.Error(), secret)
+		})
+	}
+}
+
+// TestOIDCAuthMechanismPropertyErrors verifies that an authMechanismProperties
+// key that is not valid for MONGODB-OIDC is named only if the driver knows it.
+func TestOIDCAuthMechanismPropertyErrors(t *testing.T) {
+	const secret = "SENTINELpassword1234"
+
+	tests := []struct {
+		name     string
+		property string
+		wantMsg  string
+	}{
+		{
+			name:     "known property",
+			property: "SERVICE_NAME",
+			wantMsg:  `auth mechanism property "SERVICE_NAME" is not valid for MONGODB-OIDC`,
+		},
+		{
+			name:     "unknown property",
+			property: secret,
+			wantMsg:  "auth mechanism property is not valid for MONGODB-OIDC",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := Client().SetAuth(Credential{
+				AuthMechanism: "MONGODB-OIDC",
+				AuthMechanismProperties: map[string]string{
+					"ENVIRONMENT": "test",
+					test.property: secret,
+				},
+			}).Validate()
+			require.EqualError(t, err, test.wantMsg)
 		})
 	}
 }
