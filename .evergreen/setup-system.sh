@@ -52,7 +52,6 @@ fi
 if [ ! -d "$DRIVERS_TOOLS" ]; then
   detrev=$(git ls-tree HEAD .evergreen/drivers-evergreen-tools | awk '{print $3}')
   git clone https://github.com/mongodb-labs/drivers-evergreen-tools $DRIVERS_TOOLS
-  git -C $DRIVERS_TOOLS fetch origin $detrev
   git -C $DRIVERS_TOOLS checkout $detrev
 fi
 
