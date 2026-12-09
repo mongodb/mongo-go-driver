@@ -2040,6 +2040,7 @@ buildvariants:
     tasks:
       - test-aws-lambda-task-group
   - matrix_name: "searchindex-test"
+    tags: ["pullrequest"]
     matrix_spec: {version: ["7.0"], os-faas-80: ["rhel87-large"]}
     display_name: "Search Index ${version} ${os-faas-80}"
     tasks:
