@@ -8,6 +8,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -336,23 +337,36 @@ func requireSearchIndex(
 ) bson.Raw {
 	mt.Helper()
 
-	const searchIndexPollInterval = 5 * time.Second
+	const (
+		searchIndexPollInterval = 5 * time.Second
+		commandFailedCode       = 125
+	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), searchIndexTimeout)
 	defer cancel()
 
 	for {
-		cursor, err := view.List(ctx, options.SearchIndexes().SetName(name))
-		require.NoError(mt, err, "failed to list search index %q", name)
-
 		var docs []bson.Raw
-		err = cursor.All(ctx, &docs)
-		require.NoError(mt, err, "failed to list search index %q", name)
-
-		if doc, ok := match(docs); ok {
-			return doc
+		cursor, err := view.List(ctx, options.SearchIndexes().SetName(name))
+		if err == nil {
+			err = cursor.All(ctx, &docs)
 		}
-		mt.Logf("search index %q is not ready (%d returned), sleeping %s...", name, len(docs), searchIndexPollInterval)
+
+		var cmdErr mongo.CommandError
+
+		switch {
+		case err == nil:
+			if doc, ok := match(docs); ok {
+				return doc
+			}
+			mt.Logf("search index %q is not ready (%d returned), sleeping %s...", name, len(docs), searchIndexPollInterval)
+		case errors.As(err, &cmdErr) && cmdErr.Code == commandFailedCode && ctx.Err() == nil:
+			// Keep polling when the server intermittently fails to reach the Search
+			// Index Management service with a CommandFailed error.
+			mt.Logf("search index %q: listing failed, sleeping %s...: %v", name, searchIndexPollInterval, err)
+		default:
+			require.NoError(mt, err, "failed to list search index %q", name)
+		}
 
 		select {
 		case <-ctx.Done():
