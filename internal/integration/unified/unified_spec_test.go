@@ -30,7 +30,6 @@ var (
 		"retryable-reads/tests/unified",
 		"retryable-writes/tests/unified",
 		"client-side-encryption/tests/unified",
-		"client-side-operations-timeout/tests",
 		"gridfs/tests",
 		"server-selection/tests/logging",
 		"server-discovery-and-monitoring/tests/unified",
@@ -40,6 +39,11 @@ var (
 		"client-backpressure/tests",
 		"transactions/tests/unified",
 		"causal-consistency/tests",
+	}
+	// localPassDirectories are directories under testdata/ in this repository
+	// (not the specifications submodule) containing unified test files.
+	localPassDirectories = []string{
+		"csot",
 	}
 	failDirectories = []string{
 		"unified-test-format/tests/valid-fail",
@@ -59,6 +63,12 @@ func TestUnifiedSpec(t *testing.T) {
 	for _, testDir := range passDirectories {
 		t.Run(testDir, func(t *testing.T) {
 			runTestDirectory(t, spectest.Path(testDir), false)
+		})
+	}
+
+	for _, testDir := range localPassDirectories {
+		t.Run(testDir, func(t *testing.T) {
+			runTestDirectory(t, spectest.LocalPath(testDir), false)
 		})
 	}
 
