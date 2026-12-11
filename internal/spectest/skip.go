@@ -906,9 +906,7 @@ var skipTests = map[string][]skipCase{
 		{
 			tests: []string{
 				"TestUnifiedSpec/client-side-operations-timeout/tests/tailable-awaitData.json/apply_remaining_timeoutMS_if_less_than_maxAwaitTimeMS",
-				"TestUnifiedSpec/client-side-operations-timeout/tests/tailable-awaitData.json/error_if_maxAwaitTimeMS_is_equal_to_timeoutMS",
 				"TestUnifiedSpec/client-side-operations-timeout/tests/change-streams.json/error_if_maxAwaitTimeMS_is_equal_to_timeoutMS",
-				"TestUnifiedSpec/client-side-operations-timeout/tests/tailable-awaitData.json/error_if_maxAwaitTimeMS_is_greater_than_timeoutMS",
 			},
 		},
 	},
@@ -1012,28 +1010,6 @@ var skipTests = map[string][]skipCase{
 			},
 		},
 	},
-	// TODO(GODRIVER-4011): Add unified test runner option to advance config
-	// server cluster time before opening change streams. These tests fail in 9.0+
-	// because the config server cluster time is not advanced before opening a
-	// change stream, which causes the change stream to fail with an error
-	// indicating that the cluster time is too old. This only applies to tests
-	// that start a change stream on a 9.0+ sharded cluster with a timeoutMS less
-	// than or equal to periodicNoopIntervalMS, which is 1 second on mongo
-	// orchestration.
-	//
-	// See DRIVERS-3556 / SERVER-129623  for more details.
-	"Add unified test runner option to advance config server cluster time before opening change streams (GODRIVER-4011)": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/client-side-operations-timeout/tests/override-operation-timeoutMS.json/timeoutMS_can_be_configured_for_an_operation_-_createChangeStream_on_client",
-				"TestUnifiedSpec/client-side-operations-timeout/tests/override-operation-timeoutMS.json/timeoutMS_can_be_configured_for_an_operation_-_createChangeStream_on_database",
-				"TestUnifiedSpec/client-side-operations-timeout/tests/override-operation-timeoutMS.json/timeoutMS_can_be_configured_for_an_operation_-_createChangeStream_on_collection",
-			},
-			topologies:       []string{"sharded"},
-			minServerVersion: "9.0",
-		},
-	},
-
 	// TODO(GODRIVER-4049) Figure out how to set a 500ms maxAwaitTimeMS on
 	// hello. Only 7.0 servers are affected: SERVER-128517's 10s minimum
 	// maxAwaitTimeMS conflicts with the 500ms test timeouts there.
