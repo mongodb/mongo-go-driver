@@ -174,7 +174,7 @@ func (bw *bulkWrite) runInsert(ctx context.Context, batch bulkWriteBatch) (inser
 	docs := make([]bsoncore.Document, len(batch.models))
 	for i, model := range batch.models {
 		converted := model.(*InsertOneModel)
-		doc, err := marshal(converted.Document, bw.collection.bsonOpts, bw.collection.registry)
+		doc, err := marshalNoCopy(converted.Document, bw.collection.bsonOpts, bw.collection.registry)
 		if err != nil {
 			return insertResult{}, err
 		}

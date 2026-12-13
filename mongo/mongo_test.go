@@ -206,7 +206,7 @@ func TestMarshalRawFastPath(t *testing.T) {
 			{"bson.Raw", bson.Raw(valid)},
 			{"bsoncore.Document", valid},
 		} {
-			got, err := marshal(tc.in, nil, nil)
+			got, err := marshalNoCopy(tc.in, nil, nil)
 			require.NoError(t, err, tc.name)
 			assert.Equal(t, valid, got, tc.name)
 		}
@@ -216,7 +216,7 @@ func TestMarshalRawFastPath(t *testing.T) {
 		t.Parallel()
 
 		padded := append(append([]byte(nil), valid...), 0xde, 0xad, 0xbe, 0xef)
-		got, err := marshal(padded, nil, nil)
+		got, err := marshalNoCopy(padded, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, valid, got)
 	})
@@ -232,12 +232,27 @@ func TestMarshalRawFastPath(t *testing.T) {
 			{"empty []byte", []byte{}},
 			{"truncated []byte", []byte{10, 0, 0, 0, 0}},
 			{"bad terminator", []byte{5, 0, 0, 0, 1}},
+			{"element extends past declared length into trailing bytes", []byte{7, 0, 0, 0, 16, 97, 0, 1, 0, 0, 0, 0}},
+			{"missing null masked by trailing zero byte", []byte{8, 0, 0, 0, 8, 97, 0, 0, 0}},
 			{"nil bson.Raw", bson.Raw(nil)},
 		} {
-			_, err := marshal(tc.in, nil, nil)
+			_, err := marshalNoCopy(tc.in, nil, nil)
 			var me MarshalError
 			require.ErrorAs(t, err, &me, tc.name)
 		}
+	})
+
+	t.Run("marshal preserves owned copy for retained callers", func(t *testing.T) {
+		t.Parallel()
+
+		input := append([]byte(nil), valid...)
+		got, err := marshal(input, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, valid, got)
+
+		// Mutating the caller's slice must not affect the document returned by marshal.
+		input[len(input)-2] = 'X'
+		assert.Equal(t, valid, got)
 	})
 }
 

@@ -113,6 +113,37 @@ func marshal(
 	if val == nil {
 		return nil, ErrNilDocument
 	}
+	if bs, ok := val.([]byte); ok {
+		// Slight optimization so we'll just use MarshalBSON and not go through the codec machinery.
+		val = bson.Raw(bs)
+	}
+
+	buf := new(bytes.Buffer)
+	enc := getEncoder(buf, bsonOpts, registry)
+	err := enc.Encode(val)
+	if err != nil {
+		return nil, MarshalError{Value: val, Err: err}
+	}
+
+	return buf.Bytes(), nil
+}
+
+// marshalNoCopy behaves like marshal, except that when val is already raw BSON
+// ([]byte, bson.Raw, or bsoncore.Document) and the default registry is in use,
+// it validates the declared document prefix and returns a slice of the caller's
+// backing buffer without copying. Callers must not retain the returned slice
+// past the synchronous operation.
+func marshalNoCopy(
+	val any,
+	bsonOpts *options.BSONOptions,
+	registry *bson.Registry,
+) (bsoncore.Document, error) {
+	if registry == nil {
+		registry = defaultRegistry
+	}
+	if val == nil {
+		return nil, ErrNilDocument
+	}
 	if registry == defaultRegistry {
 		var doc bsoncore.Document
 		var isRaw bool
@@ -128,26 +159,26 @@ func marshal(
 			isRaw = true
 		}
 		if isRaw {
+			length, rem, ok := bsoncore.ReadLength(doc)
+			if !ok {
+				return nil, MarshalError{Value: val, Err: bsoncore.NewInsufficientBytesError(doc, rem)}
+			}
+			if int(length) > len(doc) {
+				return nil, MarshalError{Value: val, Err: bsoncore.NewDocumentLengthError(int(length), len(doc))}
+			}
+			if length < 5 {
+				return nil, MarshalError{Value: val, Err: bsoncore.ErrInvalidLength}
+			}
+			// Bound the slice to the declared BSON length before validating so
+			// trailing bytes cannot complete an element past the document boundary.
+			doc = doc[:length]
 			if err := doc.Validate(); err != nil {
 				return nil, MarshalError{Value: val, Err: err}
 			}
-			length, _, _ := bsoncore.ReadLength(doc)
-			return doc[:length], nil
+			return doc, nil
 		}
 	}
-	if bs, ok := val.([]byte); ok {
-		// Slight optimization so we'll just use MarshalBSON and not go through the codec machinery.
-		val = bson.Raw(bs)
-	}
-
-	buf := new(bytes.Buffer)
-	enc := getEncoder(buf, bsonOpts, registry)
-	err := enc.Encode(val)
-	if err != nil {
-		return nil, MarshalError{Value: val, Err: err}
-	}
-
-	return buf.Bytes(), nil
+	return marshal(val, bsonOpts, registry)
 }
 
 // ensureIDNoDecode inserts the given ObjectID as an element named "_id" at the
