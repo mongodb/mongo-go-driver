@@ -113,6 +113,28 @@ func marshal(
 	if val == nil {
 		return nil, ErrNilDocument
 	}
+	if registry == defaultRegistry {
+		var doc bsoncore.Document
+		var isRaw bool
+		switch v := val.(type) {
+		case []byte:
+			doc = v
+			isRaw = true
+		case bson.Raw:
+			doc = bsoncore.Document(v)
+			isRaw = true
+		case bsoncore.Document:
+			doc = v
+			isRaw = true
+		}
+		if isRaw {
+			if err := doc.Validate(); err != nil {
+				return nil, MarshalError{Value: val, Err: err}
+			}
+			length, _, _ := bsoncore.ReadLength(doc)
+			return doc[:length], nil
+		}
+	}
 	if bs, ok := val.([]byte); ok {
 		// Slight optimization so we'll just use MarshalBSON and not go through the codec machinery.
 		val = bson.Raw(bs)
@@ -126,6 +148,36 @@ func marshal(
 	}
 
 	return buf.Bytes(), nil
+}
+
+// ensureIDNoDecode inserts the given ObjectID as an element named "_id" at the
+// beginning of the given BSON document if there is not an "_id" already.
+// Unlike ensureID, it does not decode an existing "_id" field.
+func ensureIDNoDecode(doc bsoncore.Document, oid bson.ObjectID) bsoncore.Document {
+	if _, err := doc.LookupErr("_id"); err == nil {
+		return doc
+	}
+	doc, _ = prependObjectID(doc, oid)
+	return doc
+}
+
+func prependObjectID(olddoc bsoncore.Document, oid bson.ObjectID) (bsoncore.Document, bson.ObjectID) {
+	// Reserve an extra 17 bytes for the "_id" field we're about to add:
+	// type (1) + "_id" (3) + terminator (1) + object ID (12)
+	const extraSpace = 17
+	doc := make(bsoncore.Document, 0, len(olddoc)+extraSpace)
+	_, doc = bsoncore.ReserveLength(doc)
+	if oid.IsZero() {
+		oid = bson.NewObjectID()
+	}
+	doc = bsoncore.AppendObjectIDElement(doc, "_id", oid)
+
+	// Remove and re-write the BSON document length header.
+	const int32Len = 4
+	doc = append(doc, olddoc[int32Len:]...)
+	doc = bsoncore.UpdateLength(doc, 0, int32(len(doc)))
+
+	return doc, oid
 }
 
 // ensureID inserts the given ObjectID as an element named "_id" at the
@@ -163,24 +215,7 @@ func ensureID(
 
 	// We couldn't find an "_id" element, so add one with the value of the
 	// provided ObjectID.
-
-	olddoc := doc
-
-	// Reserve an extra 17 bytes for the "_id" field we're about to add:
-	// type (1) + "_id" (3) + terminator (1) + object ID (12)
-	const extraSpace = 17
-	doc = make(bsoncore.Document, 0, len(olddoc)+extraSpace)
-	_, doc = bsoncore.ReserveLength(doc)
-	if oid.IsZero() {
-		oid = bson.NewObjectID()
-	}
-	doc = bsoncore.AppendObjectIDElement(doc, "_id", oid)
-
-	// Remove and re-write the BSON document length header.
-	const int32Len = 4
-	doc = append(doc, olddoc[int32Len:]...)
-	doc = bsoncore.UpdateLength(doc, 0, int32(len(doc)))
-
+	doc, oid = prependObjectID(doc, oid)
 	return doc, oid, nil
 }
 

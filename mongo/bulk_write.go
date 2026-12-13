@@ -178,12 +178,7 @@ func (bw *bulkWrite) runInsert(ctx context.Context, batch bulkWriteBatch) (inser
 		if err != nil {
 			return insertResult{}, err
 		}
-		doc, _, err = ensureID(doc, bson.NilObjectID, bw.collection.bsonOpts, bw.collection.registry)
-		if err != nil {
-			return insertResult{}, err
-		}
-
-		docs[i] = doc
+		docs[i] = ensureIDNoDecode(doc, bson.NilObjectID)
 	}
 
 	maxAdaptiveRetries := bw.collection.client.effectiveAdaptiveRetries(bw.collection.client.retryWrites)

@@ -156,6 +156,91 @@ func TestEnsureID_NilObjectID(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
+func TestEnsureIDNoDecode(t *testing.T) {
+	t.Parallel()
+
+	oid := bson.NewObjectID()
+
+	t.Run("missing _id prepends ObjectID", func(t *testing.T) {
+		t.Parallel()
+
+		doc := bsoncore.NewDocumentBuilder().
+			AppendString("foo", "bar").
+			Build()
+		got := ensureIDNoDecode(doc, oid)
+		want := bsoncore.NewDocumentBuilder().
+			AppendObjectID("_id", oid).
+			AppendString("foo", "bar").
+			Build()
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("existing _id returns document unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		doc := bsoncore.NewDocumentBuilder().
+			AppendString("foo", "bar").
+			AppendInt64("_id", 42).
+			Build()
+		got := ensureIDNoDecode(doc, oid)
+		assert.Equal(t, doc, got)
+	})
+}
+
+func TestMarshalRawFastPath(t *testing.T) {
+	t.Parallel()
+
+	valid := bsoncore.NewDocumentBuilder().
+		AppendInt64("_id", 7).
+		AppendString("k", "v").
+		Build()
+
+	t.Run("valid []byte, bson.Raw, and bsoncore.Document", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name string
+			in   any
+		}{
+			{"[]byte", []byte(valid)},
+			{"bson.Raw", bson.Raw(valid)},
+			{"bsoncore.Document", valid},
+		} {
+			got, err := marshal(tc.in, nil, nil)
+			require.NoError(t, err, tc.name)
+			assert.Equal(t, valid, got, tc.name)
+		}
+	})
+
+	t.Run("trailing bytes after BSON length are trimmed", func(t *testing.T) {
+		t.Parallel()
+
+		padded := append(append([]byte(nil), valid...), 0xde, 0xad, 0xbe, 0xef)
+		got, err := marshal(padded, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, valid, got)
+	})
+
+	t.Run("invalid or nil raw BSON returns MarshalError", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name string
+			in   any
+		}{
+			{"nil []byte", []byte(nil)},
+			{"empty []byte", []byte{}},
+			{"truncated []byte", []byte{10, 0, 0, 0, 0}},
+			{"bad terminator", []byte{5, 0, 0, 0, 1}},
+			{"nil bson.Raw", bson.Raw(nil)},
+		} {
+			_, err := marshal(tc.in, nil, nil)
+			var me MarshalError
+			require.ErrorAs(t, err, &me, tc.name)
+		}
+	})
+}
+
 func TestMarshalAggregatePipeline(t *testing.T) {
 	// []byte of [{{"$limit", 12345}}]
 	index, arr := bsoncore.AppendArrayStart(nil)
