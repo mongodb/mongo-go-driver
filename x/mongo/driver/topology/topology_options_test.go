@@ -9,6 +9,7 @@ package topology
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"reflect"
 	"testing"
@@ -18,7 +19,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/internal/require"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/description"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/dns"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/drivertest"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/mnet"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/xoptions"
@@ -206,6 +209,79 @@ func TestTopologyNewConfig(t *testing.T) {
 					"expected disableCertificateRevocationCheck to be %v", test.want)
 			})
 		}
+	})
+}
+
+// useSRVResolver makes ApplyURI resolve every SRV URI to the single SRV target,
+// instead of using DNS.
+func useSRVResolver(t *testing.T, target string) {
+	t.Helper()
+
+	original := dns.DefaultResolver
+	dns.DefaultResolver = &dns.Resolver{
+		LookupSRV: func(_, _, _ string) (string, []*net.SRV, error) {
+			return "", []*net.SRV{{Target: target, Port: 27017}}, nil
+		},
+		LookupTXT: func(string) ([]string, error) { return nil, nil },
+	}
+	t.Cleanup(func() { dns.DefaultResolver = original })
+}
+
+func TestNewConfigNormalizesSRVAllowedHostsSuffix(t *testing.T) {
+	useSRVResolver(t, "host.test.build.10gen.cc")
+
+	cfg, err := NewConfig(options.Client().
+		SetSRVAllowedHostsSuffix(".BUILD.10Gen.cc.").
+		ApplyURI("mongodb+srv://test1.test.build.10gen.cc"), nil)
+	require.NoError(t, err)
+	require.Equal(t, "build.10gen.cc", cfg.SRVAllowedHostsSuffix,
+		"expected the suffix to be normalized for SRV polling")
+}
+
+func TestNewAppliesSRVHostVerification(t *testing.T) {
+	useSRVResolver(t, "blogs.evil.com")
+	const uri = "mongodb+srv://blogs.mongodb.com"
+
+	testCases := []struct {
+		name string
+		opts *options.ClientOptions
+	}{
+		{
+			"srvAllowedHostsSuffix",
+			options.Client().SetSRVAllowedHostsSuffix(".evil.com"),
+		},
+		{
+			"srvHostValidator",
+			options.Client().SetSRVHostValidator(func(string) (bool, error) { return true, nil }),
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := NewConfig(tc.opts.ApplyURI(uri), nil)
+			require.NoError(t, err, "expected the options to accept the host: %v", err)
+
+			_, err = New(cfg)
+			require.NoError(t, err, "expected New to apply the same verification as ApplyURI: %v", err)
+		})
+	}
+	t.Run("default verification", func(t *testing.T) {
+		_, err := NewConfig(options.Client().ApplyURI(uri), nil)
+		require.Error(t, err, "expected the host to be rejected without the options")
+	})
+}
+
+func TestNewConfigRejectsSRVOptionsSetAfterApplyURI(t *testing.T) {
+	useSRVResolver(t, "host.test.build.10gen.cc")
+	const uri = "mongodb+srv://test1.test.build.10gen.cc"
+
+	t.Run("srvAllowedHostsSuffix", func(t *testing.T) {
+		_, err := NewConfig(options.Client().ApplyURI(uri).SetSRVAllowedHostsSuffix(".build.10gen.cc"), nil)
+		require.ErrorIs(t, err, connstring.ErrSRVAllowedHostsSuffixAfterApplyURI)
+	})
+	t.Run("srvHostValidator", func(t *testing.T) {
+		validator := func(string) (bool, error) { return true, nil }
+		_, err := NewConfig(options.Client().ApplyURI(uri).SetSRVHostValidator(validator), nil)
+		require.ErrorIs(t, err, connstring.ErrSRVHostValidatorAfterApplyURI)
 	})
 }
 

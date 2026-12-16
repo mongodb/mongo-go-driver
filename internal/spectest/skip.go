@@ -1034,20 +1034,6 @@ var skipTests = map[string][]skipCase{
 		},
 	},
 
-	// TODO(GODRIVER-4049) Figure out how to set a 500ms maxAwaitTimeMS on
-	// hello. Only 7.0 servers are affected: SERVER-128517's 10s minimum
-	// maxAwaitTimeMS conflicts with the 500ms test timeouts there.
-	"SERVER-128517 forces a min maxAwaitTimeMS of 10s, which conflicts with the test timeouts": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/server-discovery-and-monitoring/tests/unified/hello-timeout.json/Network_timeout_on_Monitor_check",
-				"TestUnifiedSpec/server-discovery-and-monitoring/tests/unified/hello-timeout.json/Driver_extends_timeout_while_streaming",
-			},
-			minServerVersion: "7.0",
-			maxServerVersion: "7.0",
-		},
-	},
-
 	// TODO(GODRIVER-3944): Migrate Azure KMS credentials to corporate account.
 	"Migrate Azure KMS credentials to corporate account": {
 		{
@@ -1079,27 +1065,6 @@ var skipTests = map[string][]skipCase{
 				"TestSDAMSpec/errors/post-42-NotWritablePrimary.json",
 				"TestSDAMSpec/errors/post-42-PrimarySteppedDown.json",
 				"TestSDAMSpec/errors/post-42-ShutdownInProgress.json",
-			},
-		},
-	},
-
-	// TODO(GODRIVER-3953): Support configurable DNS domain validation for SRV
-	// records.
-	"Support configurable DNS domain validation for SRV records (GODRIVER-3953)": {
-		{
-			tests: []string{
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-psl-not-public-suffix.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-psl-public-suffix-capitalized.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-psl-public-suffix.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-case-insensitive.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-mismatch.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-period-only.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-tld-only.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-trailing-dot.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-with_dot.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-without_dot_fail.json",
-				"TestInitialDNSSeedlistDiscoverySpec/replica_set/srvAllowedHostsSuffix-without_dot_pass.json",
-				"TestURIOptionsSpec/srv-options.json/Non-SRV_URI_with_srvAllowedHostsSuffix",
 			},
 		},
 	},
