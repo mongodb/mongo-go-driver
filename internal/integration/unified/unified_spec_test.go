@@ -40,6 +40,7 @@ var (
 		"client-backpressure/tests",
 		"transactions/tests/unified",
 		"causal-consistency/tests",
+		"read-write-concern/tests/write-concern-errors",
 	}
 	failDirectories = []string{
 		"unified-test-format/tests/valid-fail",

@@ -94,6 +94,11 @@ func wrapErrors(err error) error {
 		return ErrClientDisconnected
 	}
 
+	var wce driver.WriteCommandError
+	if errors.As(err, &wce) {
+		return newWriteException(wce)
+	}
+
 	var de driver.Error
 	if errors.As(err, &de) {
 		return CommandError{
@@ -938,7 +943,11 @@ func processWriteError(err error) (returnResult, error) {
 		return rrNone, wrapErrors(err)
 	}
 
-	return rrMany, WriteException{
+	return rrMany, newWriteException(wce)
+}
+
+func newWriteException(wce driver.WriteCommandError) WriteException {
+	return WriteException{
 		WriteConcernError: convertDriverWriteConcernError(wce.WriteConcernError),
 		WriteErrors:       writeErrorsFromDriverWriteErrors(wce.WriteErrors),
 		Labels:            wce.Labels,
