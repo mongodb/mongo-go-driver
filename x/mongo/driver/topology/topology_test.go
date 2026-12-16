@@ -12,6 +12,9 @@ import (
 	"fmt"
 	"io/ioutil"
 	"path"
+	"runtime"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +27,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/address"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/description"
 )
 
@@ -299,6 +303,71 @@ func TestServerSelection(t *testing.T) {
 		// wait.
 		assert.Equal(t, int64(2), mss.selectServerCalls.Load(), "expected SelectServer to be called once")
 	})
+}
+
+// TestSelectServerSeesUpdateDuringSubscribe verifies that server selection
+// uses a topology update that arrives while it is subscribing, rather than
+// waiting for the next one.
+func TestSelectServerSeesUpdateDuringSubscribe(t *testing.T) {
+	topo, err := New(nil)
+	require.NoError(t, err)
+	atomic.StoreInt64(&topo.state, topologyConnected)
+
+	addr := address.Address("foo").Canonicalize()
+	srv, err := ConnectServer(addr, topo.updateCallback, topo.id, defaultConnectionTimeout)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, srv.Disconnect(context.Background())) })
+	topo.servers[addr] = srv
+
+	unknown := description.Topology{
+		Kind:    description.TopologyKindSingle,
+		Servers: []description.Server{{Addr: addr, Kind: description.Unknown}},
+	}
+	known := description.Topology{
+		Kind:    description.TopologyKindSingle,
+		Servers: []description.Server{{Addr: addr, Kind: description.ServerKindStandalone}},
+	}
+	topo.desc.Store(unknown)
+
+	// Stand in for the server selection timeout. It is only waited out when the
+	// update is missed, so a passing run returns immediately.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	topo.subLock.Lock()
+	unlock := sync.OnceFunc(topo.subLock.Unlock)
+	defer unlock()
+	type result struct {
+		server driver.Server
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		server, err := topo.SelectServer(ctx, &serverselector.Write{})
+		done <- result{server, err}
+	}()
+
+	// Wait until SelectServer is blocked in Subscribe on subLock.
+	deadline := time.Now().Add(10 * time.Second)
+	buf := make([]byte, 1<<20)
+	var stacks string
+	for blocked := false; !blocked; runtime.Gosched() {
+		require.True(t, time.Now().Before(deadline),
+			"timed out waiting for Subscribe to block on subLock; goroutine stacks:\n%s", stacks)
+		stacks = string(buf[:runtime.Stack(buf, true)])
+		for g := range strings.SplitSeq(stacks, "\n\n") {
+			if strings.Contains(g, "(*Topology).Subscribe") && strings.Contains(g, "sync.(*Mutex).Lock") {
+				blocked = true
+			}
+		}
+	}
+
+	topo.desc.Store(known)
+	unlock()
+
+	res := <-done
+	require.NoError(t, res.err, "server selection missed the topology update")
+	assert.Equal(t, addr, res.server.(*SelectedServer).address)
 }
 
 func TestSessionTimeout(t *testing.T) {
