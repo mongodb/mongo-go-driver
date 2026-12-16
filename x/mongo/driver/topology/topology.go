@@ -443,17 +443,17 @@ func (t *Topology) Subscribe() (*driver.Subscription, error) {
 		return nil, errors.New("cannot subscribe to Topology that is not connected")
 	}
 	ch := make(chan description.Topology, 1)
-	td, ok := t.desc.Load().(description.Topology)
-	if !ok {
-		td = description.Topology{}
-	}
-	ch <- td
 
 	t.subLock.Lock()
 	defer t.subLock.Unlock()
 	if t.subscriptionsClosed {
 		return nil, ErrSubscribeAfterClosed
 	}
+	td, ok := t.desc.Load().(description.Topology)
+	if !ok {
+		td = description.Topology{}
+	}
+	ch <- td
 	id := t.currentSubscriberID
 	t.subscribers[id] = ch
 	t.currentSubscriberID++
