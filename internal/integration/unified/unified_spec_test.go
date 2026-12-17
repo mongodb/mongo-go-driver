@@ -68,6 +68,13 @@ func TestUnifiedSpec(t *testing.T) {
 
 	for _, testDir := range localPassDirectories {
 		t.Run(testDir, func(t *testing.T) {
+			// Skip CSOT spec tests when SKIP_CSOT_TESTS=true. In Evergreen, we
+			// typically set that environment variable on Windows and macOS
+			// because the CSOT spec tests are unreliable on those hosts.
+			if os.Getenv("SKIP_CSOT_TESTS") == "true" && testDir == "csot" {
+				t.Skip("Skipping CSOT spec test because SKIP_CSOT_TESTS=true")
+			}
+
 			runTestDirectory(t, spectest.LocalPath(testDir), false)
 		})
 	}

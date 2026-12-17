@@ -390,16 +390,6 @@ var skipTests = map[string][]skipCase{
 		},
 	},
 
-	// TODO(GODRIVER-3411): Tests require "getMore" with "maxTimeMS" settings. Not
-	// supported for non-awaitData cursors.
-	"Omit maxTimeMS from a getMore (DRIVERS-2953)": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/csot/runCursorCommand.json/Non-tailable_cursor_lifetime_remaining_timeoutMS_applied_to_getMore_if_timeoutMode_is_unset",
-			},
-		},
-	},
-
 	// TODO(GODRIVER-2466): Convert SDAM integration spec tests to unified test format.
 	"Convert SDAM integration tests to unified format (GODRIVER-2466)": {
 		{
@@ -627,10 +617,6 @@ var skipTests = map[string][]skipCase{
 				"TestUnifiedSpec/csot/sessions-override-operation-timeoutMS.json/timeoutMS_applied_to_withTransaction",
 				"TestUnifiedSpec/csot/sessions-override-timeoutMS.json",
 				"TestUnifiedSpec/csot/tailable-awaitData.json/error_if_timeoutMode_is_cursor_lifetime",
-				"TestUnifiedSpec/csot/tailable-awaitData.json/timeoutMS_applied_to_find",
-				"TestUnifiedSpec/csot/tailable-awaitData.json/timeoutMS_is_refreshed_for_getMore_if_maxAwaitTimeMS_is_not_set",
-				"TestUnifiedSpec/csot/tailable-awaitData.json/timeoutMS_is_refreshed_for_getMore_if_maxAwaitTimeMS_is_set",
-				"TestUnifiedSpec/csot/tailable-awaitData.json/timeoutMS_is_refreshed_for_getMore_-_failure",
 				"TestUnifiedSpec/csot/tailable-awaitData.json/apply_maxAwaitTimeMS_if_less_than_remaining_timeout",
 				"TestUnifiedSpec/csot/tailable-non-awaitData.json/error_if_timeoutMode_is_cursor_lifetime",
 				"TestUnifiedSpec/csot/tailable-non-awaitData.json/timeoutMS_applied_to_find",
@@ -881,14 +867,6 @@ var skipTests = map[string][]skipCase{
 				"TestUnifiedSpec/transactions/tests/unified/client-bulkWrite.json/client_bulkWrite_in_a_transaction",
 			},
 			topologies: []string{"load-balanced"},
-		},
-	},
-
-	"Address CSOT Compliance Issue in Timeout Handling for Cursor Constructors (GODRIVER-3480)": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/csot/tailable-awaitData.json/apply_remaining_timeoutMS_if_less_than_maxAwaitTimeMS",
-			},
 		},
 	},
 

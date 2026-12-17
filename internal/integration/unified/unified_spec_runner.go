@@ -10,7 +10,6 @@ import (
 	"context"
 	"fmt"
 	"io/ioutil"
-	"os"
 	"path"
 	"strings"
 	"testing"
@@ -110,13 +109,6 @@ func runTestFile(t *testing.T, filepath string, expectValidFail bool, opts ...*O
 			spectest.CheckSkip(mt.T,
 				spectest.WithTopology(string(mtest.ClusterTopologyKind())),
 				spectest.WithServerVersion(mtest.ServerVersion()))
-
-			// Skip CSOT spec tests when SKIP_CSOT_TESTS=true. In Evergreen, we
-			// typically set that environment variable on Windows and macOS
-			// because the CSOT spec tests are unreliable on those hosts.
-			if os.Getenv("SKIP_CSOT_TESTS") == "true" && strings.Contains(strings.ReplaceAll(filepath, "\\", "/"), "/testdata/csot/") {
-				mt.Skip("Skipping CSOT spec test because SKIP_CSOT_TESTS=true")
-			}
 
 			defer func() {
 				// catch panics from looking up elements and fail if it's unexpected
