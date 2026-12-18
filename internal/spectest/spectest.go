@@ -47,6 +47,10 @@ func FindJSONFilesInDir(t *testing.T, dir string) []string {
 // the repo root path. Otherwise, it falls back to using the call stack to find
 // the repo root path. Path panics if it can't find the repo root path.
 func Path(subdir string) string {
+	return filepath.Join(repoRoot(), "testdata", "specifications", "source", subdir)
+}
+
+func repoRoot() string {
 	root := os.Getenv("PROJECT_DIRECTORY")
 	if root == "" {
 		_, file, _, ok := runtime.Caller(0)
@@ -58,5 +62,12 @@ func Path(subdir string) string {
 		root = filepath.Dir(filepath.Dir(filepath.Dir(file)))
 	}
 
-	return filepath.Join(root, "testdata", "specifications", "source", subdir)
+	return root
+}
+
+// LocalPath returns the absolute path to the given subdirectory of the
+// repository's own testdata directory (as opposed to the specifications
+// submodule, see Path).
+func LocalPath(subdir string) string {
+	return filepath.Join(repoRoot(), "testdata", subdir)
 }
