@@ -560,8 +560,9 @@ func writeErrorsFromDriverWriteErrors(errs driver.WriteErrors) WriteErrors {
 	return wes
 }
 
-// WriteConcernError represents a write concern failure during execution of a write operation. This error type is only
-// returned as part of a WriteException or a BulkWriteException.
+// WriteConcernError represents a write concern failure during execution of a write operation. This error type is
+// returned as part of a WriteException, BulkWriteException, or ClientBulkWriteException, except for Aggregate, which
+// returns it directly.
 type WriteConcernError struct {
 	Name    string
 	Code    int
@@ -583,8 +584,9 @@ func (wce WriteConcernError) IsMaxTimeMSExpiredError() bool {
 	return wce.Code == 50
 }
 
-// WriteException is the error type returned by the InsertOne, DeleteOne, DeleteMany, UpdateOne, UpdateMany, and
-// ReplaceOne operations.
+// WriteException is the error type returned by any method if a write error or write concern error occurs, except for
+// Collection.BulkWrite, which returns a BulkWriteException, Client.BulkWrite, which returns a
+// ClientBulkWriteException, and Aggregate, which returns a WriteConcernError directly.
 type WriteException struct {
 	// The write concern error that occurred, or nil if there was none.
 	WriteConcernError *WriteConcernError
