@@ -39,6 +39,7 @@ var (
 		"client-backpressure/tests",
 		"transactions/tests/unified",
 		"causal-consistency/tests",
+		"read-write-concern/tests/write-concern-errors",
 	}
 	// localPassDirectories are directories under testdata/ in this repository
 	// (not the specifications submodule) containing unified test files.
