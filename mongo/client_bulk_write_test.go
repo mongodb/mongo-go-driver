@@ -727,3 +727,56 @@ func TestAppendBatchSequenceCollectionUUIDs(t *testing.T) {
 			"expected the batch to fit within the limit minus the 1000-byte reserve")
 	})
 }
+
+// TestClientBulkWrite_cursorIndexOutsideBatch asserts that a bulkWrite cursor
+// entry whose "idx" does not address an operation in the batch is skipped
+// instead of indexing modelBatches.cursorHandlers. The server chooses "idx",
+// and a negative value cleared the existing upper bound.
+func TestClientBulkWrite_cursorIndexOutsideBatch(t *testing.T) {
+	t.Parallel()
+
+	reply := func(idx int32) bson.D {
+		entry := bson.D{
+			{"ok", 1},
+			{"idx", idx},
+			{"n", 1},
+		}
+		cursor := bson.D{
+			{"id", int64(0)},
+			{"ns", "admin.$cmd.bulkWrite"},
+			{"firstBatch", bson.A{entry}},
+		}
+
+		return bson.D{
+			{"ok", 1},
+			{"nErrors", 0},
+			{"nInserted", 1},
+			{"cursor", cursor},
+		}
+	}
+
+	for _, idx := range []int32{-1, 7} {
+		idx := idx // Capture range variable.
+
+		t.Run(fmt.Sprintf("idx %d", idx), func(t *testing.T) {
+			t.Parallel()
+
+			client, err := newClient()
+			require.NoError(t, err, "newClient error: %v", err)
+			client.deployment = drivertest.NewMockDeployment(reply(idx))
+
+			ordered := false
+			bw := &clientBulkWrite{client: client, ordered: &ordered}
+			bw.result.Acknowledged = true
+			bw.writePairs = []clientBulkWritePair{{
+				namespace: "db.coll",
+				model:     &ClientInsertOneModel{Document: bson.D{{"a", 1}}},
+			}}
+
+			err = bw.execute(context.Background())
+			assert.NoError(t, err, "execute error: %v", err)
+			assert.Equal(t, 0, len(bw.result.InsertResults),
+				"expected no per-operation result for an index outside the batch")
+		})
+	}
+}
