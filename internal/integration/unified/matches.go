@@ -308,12 +308,7 @@ func requiresSpecialMatching(doc bson.Raw) bool {
 func getTypesArray(val bson.RawValue) ([]bson.Type, error) {
 	switch val.Type {
 	case bson.TypeString:
-		convertedType, err := convertStringToBSONType(val.StringValue())
-		if err != nil {
-			return nil, err
-		}
-
-		return []bson.Type{convertedType}, nil
+		return convertStringToBSONTypes(val.StringValue())
 	case bson.TypeArray:
 		var typeStrings []string
 		if err := val.Unmarshal(&typeStrings); err != nil {
@@ -322,17 +317,37 @@ func getTypesArray(val bson.RawValue) ([]bson.Type, error) {
 
 		var types []bson.Type
 		for _, typeStr := range typeStrings {
-			convertedType, err := convertStringToBSONType(typeStr)
+			convertedTypes, err := convertStringToBSONTypes(typeStr)
 			if err != nil {
 				return nil, err
 			}
 
-			types = append(types, convertedType)
+			types = append(types, convertedTypes...)
 		}
 		return types, nil
 	default:
 		return nil, fmt.Errorf("invalid type to convert to bson.Type slice: %s", val.Type)
 	}
+}
+
+// convertStringToBSONTypes converts a $type alias to the BSON types it matches.
+// Most aliases match a single type, but "number" matches every numeric type.
+// See https://www.mongodb.com/docs/manual/reference/operator/query/type/#available-types.
+func convertStringToBSONTypes(typeStr string) ([]bson.Type, error) {
+	if typeStr == "number" {
+		return []bson.Type{
+			bson.TypeDouble,
+			bson.TypeInt32,
+			bson.TypeInt64,
+			bson.TypeDecimal128,
+		}, nil
+	}
+
+	convertedType, err := convertStringToBSONType(typeStr)
+	if err != nil {
+		return nil, err
+	}
+	return []bson.Type{convertedType}, nil
 }
 
 func convertStringToBSONType(typeStr string) (bson.Type, error) {
