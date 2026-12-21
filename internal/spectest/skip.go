@@ -409,6 +409,18 @@ var skipTests = map[string][]skipCase{
 		},
 	},
 
+	// TODO(GODRIVER-4046): Support unified test format schema version 1.30 and
+	// the "dsc" (disaggregated storage cluster) runOnRequirement, then remove
+	// these skips.
+	"Unified test format schema version 1.30 and dsc runOnRequirement not supported (GODRIVER-4046)": {
+		{
+			tests: []string{
+				"TestUnifiedSpec/server-discovery-and-monitoring/tests/unified/rediscover-quickly-after-step-down.json",
+				"TestUnifiedSpec/transactions/tests/unified/commit.json",
+			},
+		},
+	},
+
 	// Unsupported BSON binary vector tests.
 	"compile-time restriction": {
 		{
