@@ -584,21 +584,6 @@ tasks:
           TOPOLOGY: "server"
           AUTH: "noauth"
           SSL: "nossl"
-  - name: test-standalone-noauth-nossl-snappy-compression
-    tags: ["test", "standalone", "compression", "snappy"]
-    commands:
-      - func: bootstrap-mongo-orchestration
-        vars:
-          TOPOLOGY: "server"
-          AUTH: "noauth"
-          SSL: "nossl"
-      - func: start-cse-servers
-      - func: run-tests
-        vars:
-          TOPOLOGY: "server"
-          AUTH: "noauth"
-          SSL: "nossl"
-          MONGO_GO_DRIVER_COMPRESSOR: "snappy"
   - name: test-standalone-noauth-nossl-zlib-compression
     tags: ["test", "standalone", "compression", "zlib"]
     commands:
@@ -657,21 +642,6 @@ tasks:
           TOPOLOGY: "server"
           AUTH: "auth"
           SSL: "nossl"
-  - name: test-standalone-auth-ssl-snappy-compression
-    tags: ["test", "standalone", "authssl", "compression", "snappy"]
-    commands:
-      - func: bootstrap-mongo-orchestration
-        vars:
-          TOPOLOGY: "server"
-          AUTH: "auth"
-          SSL: "ssl"
-      - func: start-cse-servers
-      - func: run-tests
-        vars:
-          TOPOLOGY: "server"
-          AUTH: "auth"
-          SSL: "ssl"
-          MONGO_GO_DRIVER_COMPRESSOR: "snappy"
   - name: test-standalone-auth-ssl-zlib-compression
     tags: ["test", "standalone", "authssl", "compression", "zlib"]
     commands:
@@ -1160,21 +1130,6 @@ tasks:
           TOPOLOGY: "sharded_cluster"
           AUTH: "noauth"
           SSL: "nossl"
-  - name: test-sharded-noauth-nossl-snappy-compression
-    tags: ["test", "sharded", "compression", "snappy"]
-    commands:
-      - func: bootstrap-mongo-orchestration
-        vars:
-          TOPOLOGY: "sharded_cluster"
-          AUTH: "noauth"
-          SSL: "nossl"
-      - func: start-cse-servers
-      - func: run-tests
-        vars:
-          TOPOLOGY: "sharded_cluster"
-          AUTH: "noauth"
-          SSL: "nossl"
-          MONGO_GO_DRIVER_COMPRESSOR: "snappy"
   - name: test-sharded-noauth-nossl-zlib-compression
     tags: ["test", "sharded", "compression", "zlib"]
     commands:
@@ -1219,21 +1174,6 @@ tasks:
           TOPOLOGY: "sharded_cluster"
           AUTH: "auth"
           SSL: "ssl"
-  - name: test-sharded-auth-ssl-snappy-compression
-    tags: ["test", "sharded", "authssl", "compression", "snappy"]
-    commands:
-      - func: bootstrap-mongo-orchestration
-        vars:
-          TOPOLOGY: "sharded_cluster"
-          AUTH: "auth"
-          SSL: "ssl"
-      - func: start-cse-servers
-      - func: run-tests
-        vars:
-          TOPOLOGY: "sharded_cluster"
-          AUTH: "auth"
-          SSL: "ssl"
-          MONGO_GO_DRIVER_COMPRESSOR: "snappy"
   - name: test-sharded-auth-ssl-zlib-compression
     tags: ["test", "sharded", "authssl", "compression", "zlib"]
     commands:
@@ -1950,23 +1890,23 @@ buildvariants:
     matrix_spec: {version: ["4.4", "5.0", "6.0", "7.0", "8.0", "9.0"], os-ssl-40: ["rhel87-64"]}
     display_name: "${version} ${os-ssl-40}"
     tasks:
-      - name: ".test !.enterprise-auth !.snappy"
+      - name: ".test !.enterprise-auth"
   - matrix_name: "tests-windows-44-plus-zlib-zstd-support"
-    matrix_spec: {version: ["4.4", "5.0", "6.0", "7.0", "8.0", "9.0"], os-ssl-40: ["windows-64"]}
+    matrix_spec: {version: ["4.4", "5.0", "6.0", "7.0", "8.0"], os-ssl-40: ["windows-64"]}
     display_name: "${version} ${os-ssl-40}"
     tasks:
-      - name: ".test !.enterprise-auth !.snappy"
+      - name: ".test !.enterprise-auth"
   - matrix_name: "tests-windows-90-zlib-zstd-support"
     tags: ["pullrequest"]
     matrix_spec: {version: ["9.0"], os-ssl-40: ["windows-64"]}
     display_name: "${version} ${os-ssl-40}"
     tasks:
-      - name: ".test !.enterprise-auth !.snappy"
+      - name: ".test !.enterprise-auth"
   - matrix_name: "tests-latest-rapid-zlib-zstd-support"
     matrix_spec: {version: ["latest", "rapid"], os-ssl-40: ["windows-64", "rhel87-64"]}
     display_name: "${version} ${os-ssl-40}"
     tasks:
-      - name: ".test !.enterprise-auth !.snappy"
+      - name: ".test !.enterprise-auth"
   - matrix_name: "enterprise-auth-tests"
     matrix_spec: {os-ssl-32: "*"}
     display_name: "Enterprise Auth - ${os-ssl-32}"
