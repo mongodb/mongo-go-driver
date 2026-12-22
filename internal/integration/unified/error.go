@@ -217,6 +217,10 @@ func extractErrorDetails(err error) (errorDetails, bool) {
 			details.raw = we.Raw
 		}
 		details.labels = converted.Labels
+	case mongo.WriteConcernError:
+		details.codes = []int32{int32(converted.Code)}
+		details.codeNames = []string{converted.Name}
+		details.raw = converted.Raw
 	case mongo.ClientBulkWriteException:
 		if converted.WriteError != nil {
 			details.raw = converted.WriteError.Raw

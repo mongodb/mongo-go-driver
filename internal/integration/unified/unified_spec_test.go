@@ -30,7 +30,6 @@ var (
 		"retryable-reads/tests/unified",
 		"retryable-writes/tests/unified",
 		"client-side-encryption/tests/unified",
-		"client-side-operations-timeout/tests",
 		"gridfs/tests",
 		"server-selection/tests/logging",
 		"server-discovery-and-monitoring/tests/unified",
@@ -40,6 +39,12 @@ var (
 		"client-backpressure/tests",
 		"transactions/tests/unified",
 		"causal-consistency/tests",
+		"read-write-concern/tests/write-concern-errors",
+	}
+	// localPassDirectories are directories under testdata/ in this repository
+	// (not the specifications submodule) containing unified test files.
+	localPassDirectories = []string{
+		"csot",
 	}
 	failDirectories = []string{
 		"unified-test-format/tests/valid-fail",
@@ -59,6 +64,19 @@ func TestUnifiedSpec(t *testing.T) {
 	for _, testDir := range passDirectories {
 		t.Run(testDir, func(t *testing.T) {
 			runTestDirectory(t, spectest.Path(testDir), false)
+		})
+	}
+
+	for _, testDir := range localPassDirectories {
+		t.Run(testDir, func(t *testing.T) {
+			// Skip CSOT spec tests when SKIP_CSOT_TESTS=true. In Evergreen, we
+			// typically set that environment variable on Windows and macOS
+			// because the CSOT spec tests are unreliable on those hosts.
+			if os.Getenv("SKIP_CSOT_TESTS") == "true" && testDir == "csot" {
+				t.Skip("Skipping CSOT spec test because SKIP_CSOT_TESTS=true")
+			}
+
+			runTestDirectory(t, spectest.LocalPath(testDir), false)
 		})
 	}
 
