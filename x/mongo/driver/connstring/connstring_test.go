@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -985,20 +986,17 @@ func TestValidateAuthPropertyErrors(t *testing.T) {
 	}
 }
 
-// TestCredentialDisclosureCorpus runs the DRIVERS-3623 credential disclosure
-// corpus against Parse and Validate.
+// TestCredentialDisclosureCorpus runs the connection string specification's
+// credential disclosure corpus against Parse and Validate.
 //
-// The corpus belongs to the connection string specification, but the change
-// that introduces it is not merged, so the pinned testdata/specifications
-// submodule does not carry it. Replace this test once the specification change
-// merges and the submodule pin moves, and delete the local copy so the two
-// cannot diverge.
+// The corpus does not use the connection string test schema, so
+// TestConnStringSpec skips it and this test runs it instead.
 func TestCredentialDisclosureCorpus(t *testing.T) {
 	var (
 		sentinelPassword    = strings.ToLower("SENTINELpassword1234")
 		sentinelPasswordEnc = strings.ToLower("%53%45%4E%54%49%4E%45%4C%70%61%73%73%77%6F%72%64%31%32%33%34")
 	)
-	const corpusPath = "testdata/credential-disclosure.json"
+	corpusPath := filepath.Join(connstringTestsDir, "credential-disclosure.json")
 
 	content, err := os.ReadFile(corpusPath)
 	require.NoError(t, err)
