@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -2536,4 +2537,82 @@ func errequal(t *testing.T, err1, err2 error) bool {
 	}
 
 	return false
+}
+
+func TestValueReader_ValueLengthExceedsDocument(t *testing.T) {
+	// hugeLen is a length an element can declare but a short document can never
+	// hold. The streaming reader sizes its read buffer from the declared length
+	// before reading any of it, so an unchecked value here decides a ~2GiB
+	// allocation.
+	const hugeLen = int32(math.MaxInt32 - 15)
+
+	i32 := func(v int32) []byte {
+		return []byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)}
+	}
+
+	// doc wraps a single element with key "k" of the given type in a document
+	// whose length prefix matches the bytes actually present.
+	doc := func(t Type, value []byte) []byte {
+		b := append([]byte{0x00, 0x00, 0x00, 0x00, byte(t), 'k', 0x00}, value...)
+		b = append(b, 0x00)
+		return bsoncore.UpdateLength(b, 0, int32(len(b)))
+	}
+
+	testCases := []struct {
+		name string
+		data []byte
+	}{
+		{"String", doc(TypeString, append(i32(hugeLen), 'h', 'i', 0x00))},
+		{"Symbol", doc(TypeSymbol, append(i32(hugeLen), 'h', 'i', 0x00))},
+		{"JavaScript", doc(TypeJavaScript, append(i32(hugeLen), 'h', 'i', 0x00))},
+		{"DBPointer", doc(TypeDBPointer, append(i32(hugeLen), 'h', 'i', 0x00))},
+		{"Binary", doc(TypeBinary, append(i32(hugeLen), 0x00, 'h', 'i'))},
+		{"CodeWithScope", doc(TypeCodeWithScope, append(append(i32(hugeLen), i32(hugeLen)...), 'h', 'i', 0x00))},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buffered D
+			err := Unmarshal(tc.data, &buffered)
+			assert.Error(t, err, "expected the buffered reader to reject %v", tc.data)
+
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+
+			var streamed D
+			err = NewDecoder(NewDocumentReader(bytes.NewReader(tc.data))).Decode(&streamed)
+			assert.Error(t, err, "expected the streaming reader to reject %v", tc.data)
+
+			runtime.ReadMemStats(&after)
+
+			// The declared length must not reach make(). Anything close to it
+			// shows up here as hundreds of MiB.
+			allocated := after.TotalAlloc - before.TotalAlloc
+			assert.True(t, allocated < 1<<20,
+				"decoding a %d byte document allocated %d bytes", len(tc.data), allocated)
+		})
+	}
+}
+
+func TestValueReader_ValueLengthFillsDocument(t *testing.T) {
+	// A value that uses every remaining byte of its document stays valid: the
+	// bound is the document's own declared length, not a fixed ceiling.
+	idx, docb := bsoncore.ReserveLength(nil)
+	docb = bsoncore.AppendStringElement(docb, "k", string(lorem))
+	docb = append(docb, 0x00)
+	docb = bsoncore.UpdateLength(docb, idx, int32(len(docb)))
+
+	for _, name := range []string{"buffered", "streaming"} {
+		t.Run(name, func(t *testing.T) {
+			var got D
+			var err error
+			if name == "buffered" {
+				err = Unmarshal(docb, &got)
+			} else {
+				err = NewDecoder(NewDocumentReader(bytes.NewReader(docb))).Decode(&got)
+			}
+			assert.NoError(t, err, "Decode error")
+			assert.Equal(t, D{{Key: "k", Value: string(lorem)}}, got, "decoded document mismatch")
+		})
+	}
 }
