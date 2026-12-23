@@ -258,6 +258,25 @@ func (tc *TestCase) Run(ls LoggerSkipper) error {
 		}
 	}
 
+	// Gossip the internal client's cluster time to session entities so that a
+	// transaction run through a different mongos does not pick a read
+	// timestamp before the catalog changes made by initialData, which causes
+	// MigrationConflict errors.
+	if kind := mtest.ClusterTopologyKind(); kind == mtest.Sharded || kind == mtest.LoadBalanced {
+		sess, err := mtest.GlobalClient().StartSession()
+		if err != nil {
+			return fmt.Errorf("error starting session to collect cluster time: %w", err)
+		}
+		sessCtx := mongo.NewSessionContext(testCtx, sess)
+		err = mtest.GlobalClient().Database("admin").RunCommand(sessCtx, bson.D{{"ping", 1}}).Err()
+		clusterTime := sess.ClusterTime()
+		sess.EndSession(testCtx)
+		if err != nil {
+			return fmt.Errorf("error running ping to collect cluster time: %w", err)
+		}
+		tc.entities.initialClusterTime = clusterTime
+	}
+
 	// Set up entities based on the file-level createEntities field. For client entities, if the test will configure
 	// a fail point, set a low heartbeatFrequencyMS value into the URI options map if one is not already present.
 	// This speeds up recovery time for the client if the fail point forces the server to return a state change
