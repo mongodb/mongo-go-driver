@@ -20,6 +20,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/internal/integration/mtest"
 	"go.mongodb.org/mongo-driver/v2/internal/spectest"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 var (
@@ -252,10 +253,30 @@ func (tc *TestCase) Run(ls LoggerSkipper) error {
 	}()
 
 	// Set up collections based on the file-level initialData field.
+	//
+	// On sharded and load-balanced topologies, run the setup in an explicit
+	// session and gossip its cluster time to session entities so that a
+	// transaction run through a different mongos does not pick a read
+	// timestamp before the catalog changes made by initialData, which causes
+	// MigrationConflict errors. Causal consistency is disabled so the setup
+	// commands are unchanged (no afterClusterTime).
+	setupCtx := testCtx
+	kind := mtest.ClusterTopologyKind()
+	if len(tc.initialData) > 0 && (kind == mtest.Sharded || kind == mtest.LoadBalanced) {
+		sess, err := mtest.GlobalClient().StartSession(options.Session().SetCausalConsistency(false))
+		if err != nil {
+			return fmt.Errorf("error starting session for initialData: %w", err)
+		}
+		defer sess.EndSession(context.Background())
+		setupCtx = mongo.NewSessionContext(testCtx, sess)
+	}
 	for _, collData := range tc.initialData {
-		if err := collData.createCollection(testCtx); err != nil {
+		if err := collData.createCollection(setupCtx); err != nil {
 			return fmt.Errorf("error setting up collection %q: %v", collData.namespace(), err)
 		}
+	}
+	if sess := mongo.SessionFromContext(setupCtx); sess != nil {
+		tc.entities.initialClusterTime = sess.ClusterTime()
 	}
 
 	// Set up entities based on the file-level createEntities field. For client entities, if the test will configure
