@@ -406,7 +406,8 @@ func TestErrorsCodeNamePropagated(t *testing.T) {
 	wcCollOpts := options.Collection().
 		SetWriteConcern(impossibleWc)
 	wcMtOpts := mtest.NewOptions().
-		CollectionOptions(wcCollOpts)
+		CollectionOptions(wcCollOpts).
+		DSC("forbid")
 	mt.RunOpts("write concern error", wcMtOpts, func(mt *mtest.T) {
 		// codeName is propagated for write concern errors.
 

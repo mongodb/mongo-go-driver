@@ -15,7 +15,7 @@ import (
 )
 
 var supportedSchemaVersions = map[int]string{
-	1: "1.26",
+	1: "1.30",
 }
 
 // checkSchemaVersion determines if the provided schema version is supported and returns an error if it is not.

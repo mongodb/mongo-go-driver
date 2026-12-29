@@ -55,6 +55,7 @@ var testContext struct {
 	singleMongosLoadBalancerURI string
 	multiMongosLoadBalancerURI  string
 	serverless                  bool
+	dsc                         bool
 }
 
 func setupClient(opts *options.ClientOptions) (*mongo.Client, error) {
@@ -182,6 +183,7 @@ func Setup(setupOpts ...*SetupOptions) error {
 	// For non-serverless, load balanced clusters, retrieve the required LB URIs and add additional information (e.g. TLS options) to
 	// them if necessary.
 	testContext.serverless = os.Getenv("SERVERLESS") == "serverless"
+	testContext.dsc = os.Getenv("DSC") == "dsc"
 	if !testContext.serverless && testContext.topoKind == LoadBalanced {
 		singleMongosURI := os.Getenv("SINGLE_MONGOS_LB_URI")
 		if singleMongosURI == "" {
