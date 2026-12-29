@@ -157,17 +157,28 @@ func newOIDCAuthenticator(cred *Cred, httpClient *http.Client) (Authenticator, e
 	return oa, err
 }
 
+// createPatternsForGlobs compiles ALLOWED_HOSTS host globs into anchored
+// patterns that ignore the port. "*" is the only wildcard the Auth
+// specification gives these globs, so each glob is quoted before "*" is
+// expanded. Without that, a character that is legal in an address, such as the
+// brackets around an IPv6 literal or a "|", would be matched as regular
+// expression syntax and widen the allow list.
 func createPatternsForGlobs(hosts []string) ([]*regexp.Regexp, error) {
-	var err error
 	ret := make([]*regexp.Regexp, len(hosts))
-	for i := range hosts {
-		hosts[i] = strings.ReplaceAll(hosts[i], ".", "[.]")
-		hosts[i] = strings.ReplaceAll(hosts[i], "*", ".*")
-		hosts[i] = "^" + hosts[i] + "(:\\d+)?$"
-		ret[i], err = regexp.Compile(hosts[i])
+	for i, host := range hosts {
+		pattern := regexp.QuoteMeta(host)
+		pattern = strings.ReplaceAll(pattern, `\*`, ".*")
+		// QuoteMeta escapes "." as `\.`, which is equivalent to the "[.]" the
+		// defaults above are written with. Keep the "[.]" spelling so that globs
+		// without other metacharacters compile to the same pattern as before.
+		pattern = strings.ReplaceAll(pattern, `\.`, "[.]")
+		pattern = "^" + pattern + `(:\d+)?$`
+
+		compiled, err := regexp.Compile(pattern)
 		if err != nil {
 			return nil, err
 		}
+		ret[i] = compiled
 	}
 	return ret, nil
 }

@@ -42,4 +42,56 @@ func TestCreatePatternsForGlobs(t *testing.T) {
 			check,
 		)
 	})
+
+	t.Run("glob characters are matched literally", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			glob    string
+			allowed []string
+			blocked []string
+		}{
+			{
+				name:    "bracketed IPv6 literal is not a character class",
+				glob:    "[2001:db8::1]",
+				allowed: []string{"[2001:db8::1]", "[2001:db8::1]:27017"},
+				blocked: []string{"d:27017", "0:27017", "8", "b"},
+			},
+			{
+				name:    "pipe does not split the glob into alternatives",
+				glob:    "example.com|evil.net",
+				blocked: []string{"example.com:27017", "example.commmm", "evil.net:27017"},
+			},
+			{
+				name:    "question mark is not a quantifier",
+				glob:    "host?.example.com",
+				allowed: []string{"host?.example.com:27017"},
+				blocked: []string{"hos.example.com:27017", "host1.example.com:27017"},
+			},
+			{
+				name:    "leading wildcard still matches nested subdomains",
+				glob:    "*.mongodb.net",
+				allowed: []string{"cluster0.mongodb.net", "a.b.mongodb.net:27017"},
+				blocked: []string{"notmongodb.net:27017"},
+			},
+		}
+
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				patterns, err := createPatternsForGlobs([]string{test.glob})
+				assert.NoError(t, err)
+				assert.Equal(t, 1, len(patterns))
+
+				for _, address := range test.allowed {
+					assert.True(t, patterns[0].MatchString(address),
+						"expected glob %q to match address %q, pattern is %q",
+						test.glob, address, patterns[0].String())
+				}
+				for _, address := range test.blocked {
+					assert.False(t, patterns[0].MatchString(address),
+						"expected glob %q not to match address %q, pattern is %q",
+						test.glob, address, patterns[0].String())
+				}
+			})
+		}
+	})
 }
