@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/internal/aws/credentials"
@@ -20,7 +22,7 @@ import (
 )
 
 const (
-	stsURI = `https://sts.amazonaws.com/?Action=AssumeRoleWithWebIdentity&RoleSessionName=%s&RoleArn=%s&WebIdentityToken=%s&Version=2011-06-15`
+	stsURI = "https://sts.amazonaws.com/"
 )
 
 // An AssumeRoleProvider retrieves credentials for assume role with web identity.
@@ -85,13 +87,24 @@ func (a *AssumeRoleProvider) Retrieve(ctx context.Context) (credentials.Value, e
 		sessionName = id.String()
 	}
 
-	fullURI := fmt.Sprintf(stsURI, sessionName, roleArn, string(token))
+	form := url.Values{
+		"Action":           []string{"AssumeRoleWithWebIdentity"},
+		"RoleSessionName":  []string{sessionName},
+		"RoleArn":          []string{roleArn},
+		"WebIdentityToken": []string{string(token)},
+		"Version":          []string{"2011-06-15"},
+	}
 
-	req, err := http.NewRequest(http.MethodPost, fullURI, nil)
+	// The parameters go in the request body rather than the query string.
+	// net/http quotes the request URI in the error it reports for a request
+	// that fails before a response, so a token in the URI reaches every caller
+	// that logs that error.
+	req, err := http.NewRequest(http.MethodPost, stsURI, strings.NewReader(form.Encode()))
 	if err != nil {
 		return v, err
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	ctx, cancel := context.WithTimeout(ctx, defaultHTTPTimeout)
 	defer cancel()
