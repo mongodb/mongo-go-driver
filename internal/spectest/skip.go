@@ -153,19 +153,6 @@ var skipTests = map[string][]skipCase{
 		},
 	},
 
-	// TODO(GODRIVER-3409): Add regression test for "number" alias in $$type
-	// operator.
-	"Regression test for 'number' alias in $$type operator (GODRIVER-3409)": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/operator-type-number_alias.json/type_number_alias_matches_int32",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/operator-type-number_alias.json/type_number_alias_matches_int64",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/operator-type-number_alias.json/type_number_alias_matches_double",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/operator-type-number_alias.json/type_number_alias_matches_decimal128",
-			},
-		},
-	},
-
 	// TODO(GODRIVER-3143): Convert CRUD v1 spec tests to unified test format.
 	"Convert CRUD v1 spec tests to unified test format (GODRIVER-3143)": {
 		{

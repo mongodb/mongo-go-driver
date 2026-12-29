@@ -111,6 +111,8 @@ func TestMatches(t *testing.T) {
 	t.Run("type operator", func(t *testing.T) {
 		singleType := unmarshalExtJSONValue(t, `{"x": {"$$type": "string"}}`)
 		arrayTypes := unmarshalExtJSONValue(t, `{"x": {"$$type": ["string", "bool"]}}`)
+		numberAlias := unmarshalExtJSONValue(t, `{"x": {"$$type": "number"}}`)
+		numberAliasInArray := unmarshalExtJSONValue(t, `{"x": {"$$type": ["string", "number"]}}`)
 
 		testCases := []struct {
 			name     string
@@ -123,6 +125,15 @@ func TestMatches(t *testing.T) {
 			{"multiple types matches first", arrayTypes, `{"x": "foo"}`, true},
 			{"multiple types matches second", arrayTypes, `{"x": true}`, true},
 			{"multiple types does not match", arrayTypes, `{"x": 1}`, false},
+			{"number alias matches int32", numberAlias, `{"x": {"$numberInt": "1"}}`, true},
+			{"number alias matches int64", numberAlias, `{"x": {"$numberLong": "1"}}`, true},
+			{"number alias matches double", numberAlias, `{"x": {"$numberDouble": "1.5"}}`, true},
+			{"number alias matches decimal128", numberAlias, `{"x": {"$numberDecimal": "1.5"}}`, true},
+			{"number alias does not match string", numberAlias, `{"x": "1"}`, false},
+			{"number alias does not match bool", numberAlias, `{"x": true}`, false},
+			{"number alias in array matches number", numberAliasInArray, `{"x": {"$numberLong": "1"}}`, true},
+			{"number alias in array matches other type", numberAliasInArray, `{"x": "foo"}`, true},
+			{"number alias in array does not match", numberAliasInArray, `{"x": true}`, false},
 		}
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
