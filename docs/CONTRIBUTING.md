@@ -12,6 +12,61 @@ Go 1.26 or higher is required to run the driver test suite.  We use [task](https
 
 Before starting to write code, look for existing [tickets](https://jira.mongodb.org/browse/GODRIVER) or [create one](https://jira.mongodb.org/secure/CreateIssue!default.jspa) for your bug, issue, or feature request. This helps the community avoid working on something that might not be of interest or which has already been addressed. Before working on features or larger bug fixes, consider discussing your ideas in the corresponding JIRA issue to ensure that they align with the project's goals and to get feedback from the maintainers. This also ensures that your work can be reviewed and merged more smoothly.
 
+## Code Contribution Policy
+
+This policy helps us maintain the reliability, security, and trustworthiness that production applications depend on. Thank you for understanding and for contributing thoughtfully to MongoDB.
+
+### Overview
+
+- Code contributions require consistent human engagement until the code has been merged.
+- A pull request (PR) must establish the problem before describing the solution. Clearly state what is going wrong, for whom, and why it matters now. Maintainers may decline to review code until the problem is justified.
+- PRs should abide by the codebase’s pull request template if one exists, otherwise, provide a short summary on what the change resolves.
+- You are expected to understand the motivations, design, and complete implementation of your contributions well enough to be able to explain them in your own words.
+- Maintainers can close a pull request for any reason, but we’ve listed some common ones below.
+
+### Why
+
+At MongoDB, we believe in maintaining a strong community through emphasis on technical and social standards of engagement within our codebase.
+
+External contributions are expected to be submitted, reviewed, and understood by actively engaged human contributors able to explain their changes.
+
+This policy is intended to uphold a continued understanding of our software to guide development.
+
+### Contribution Standard: Authorship and Understanding
+
+The guiding principle is understanding and consistent human engagement. Use whatever helps you do good work, but make sure you are present.
+
+- Your pull request should explain the problem in plain, literal language and justify why it’s worth fixing now.
+  - For example:
+    - You are a user of this library, and your change fixes a security, correctness, availability, or performance problem you encountered and believe has broader benefit than just yourself.
+    - You are a downstream library maintainer and this fixes a problem for your users.
+    - Your change addresses an existing [GODRIVER Jira](https://jira.mongodb.org/browse/GODRIVER) ticket and cites why this ticket is important to you, the contributor.
+    - Your change resolves a linter warning or allows us to improve linter coverage, e.g., by enabling a currently disabled linter such as `gosec`. This is a valid rationale even if the change does not directly impact you.
+  - Reference how you came across this issue. Common examples include: a broken recent update, unexpected outcome in a library feature, or a failing workaround.
+  - Describe the anticipated end user impact and outline any considered risks to the existing use cases to help maintainers reason about the change.
+  - If your pull request text is translated to English, you can provide the original language version alongside the translated text.
+  - Disclose if an LLM was meaningfully used.
+- Your pull requests should be scoped to solve one problem
+  - Common examples include:
+    - Add/remove a function
+    - Improve performance or readability for a series of method calls
+  - Pull request descriptions must state succinctly what problem the PR solves.
+  - Abide by the team’s provided pull request template if provided.
+  - Please link a Jira ticket when one exists.
+    - We encourage you to file a Jira ticket prior to making a complex PR as that can improve pull request review time and quality.
+  - Back optimizations with numbers and tests that a maintainer can reproduce on their own, without an LLM.
+- You must actively demonstrate a deep understanding of the implementation in your interactions with the maintainers. Keep the following in mind:
+  - You must iterate and productively engage in the pull request process.
+  - An LLM review does not substitute for self-review. You are expected to review your own code before posting and after each change.
+  - You should be able to explain how this problem impacts you.
+  - Expect maintainers to ask questions in the pull request. Do not respond with LLM generated text when asked a question.
+  - Justify design decisions and note any rejected alternatives.
+- Maintainers could decline review for these reasons or similar:
+  - They are not satisfied that the author can speak to the change. Showing that understanding is the author's responsibility.
+  - The change does not address a clear, defined problem that is demonstrated by the author’s own real use case.
+  - If the change results in a large pull request without prior consultation with maintainers of the repository.
+  - Lack of human engagement during review.
+
 ## Pull Requests & Patches
 
 The Go Driver team uses GitHub to manage and review all code changes. Pull requests containing new features should generally be made against the master (default) branch and include relevant tests. For bug fixes, please target the latest stable branch, e.g. `release/2.2` for the 2.2.x series). The bug fix will be merged up to newer branches automatically after your pull request has been merged. If you are unsure which branch to target, please ask in the corresponding JIRA issue, and if you've created a pull request against the wrong branch, we can help you change it.
@@ -30,6 +85,8 @@ Code should compile and tests should pass under all Go versions which the driver
 If any tests do not pass, or relevant tests are not included, the patch will not be considered.
 
 If you are working on a bug or feature listed in Jira, please include the ticket number prefixed with GODRIVER in the commit message and GitHub pull request title, (e.g. GODRIVER-123). For the patch commit message itself, please follow the [How to Write a Git Commit Message](https://chris.beams.io/posts/git-commit/) guide.
+
+All pull requests are subject to the [Code Contribution Policy](#code-contribution-policy).
 
 ### Linting on commit
 
