@@ -9,6 +9,7 @@ package driverutil
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -140,6 +141,22 @@ func decodeStringMap(element bson.RawElement, name string) (map[string]string, e
 		m[key] = value
 	}
 	return m, nil
+}
+
+// intFromRawElement decodes an integer element of a hello response and checks
+// that it fits the field the server description stores it in. A value outside
+// [minVal, maxVal] is reported as an error rather than converted, because the
+// conversion would replace it with an unrelated in-range value: -1 read as a
+// uint32 becomes 4294967295, the largest value the field can hold.
+func intFromRawElement(element bson.RawElement, name string, minVal, maxVal int64) (int64, error) {
+	i64, ok := element.Value().AsInt64OK()
+	if !ok {
+		return 0, fmt.Errorf("expected '%s' to be an integer but it's a BSON %s", name, element.Value().Type)
+	}
+	if i64 < minVal || i64 > maxVal {
+		return 0, fmt.Errorf("expected '%s' to be between %d and %d but it's %d", name, minVal, maxVal, i64)
+	}
+	return i64, nil
 }
 
 // NewTopologyVersion creates a TopologyVersion based on doc
@@ -309,23 +326,23 @@ func NewServerDescription(addr address.Address, response bson.Raw) description.S
 
 			desc.SessionTimeoutMinutes = &i64
 		case "maxBsonObjectSize":
-			i64, ok := element.Value().AsInt64OK()
-			if !ok {
-				desc.LastError = fmt.Errorf("expected 'maxBsonObjectSize' to be an integer but it's a BSON %s", element.Value().Type)
+			i64, err := intFromRawElement(element, "maxBsonObjectSize", 0, math.MaxUint32)
+			if err != nil {
+				desc.LastError = err
 				return desc
 			}
 			desc.MaxDocumentSize = uint32(i64)
 		case "maxMessageSizeBytes":
-			i64, ok := element.Value().AsInt64OK()
-			if !ok {
-				desc.LastError = fmt.Errorf("expected 'maxMessageSizeBytes' to be an integer but it's a BSON %s", element.Value().Type)
+			i64, err := intFromRawElement(element, "maxMessageSizeBytes", 0, math.MaxUint32)
+			if err != nil {
+				desc.LastError = err
 				return desc
 			}
 			desc.MaxMessageSize = uint32(i64)
 		case "maxWriteBatchSize":
-			i64, ok := element.Value().AsInt64OK()
-			if !ok {
-				desc.LastError = fmt.Errorf("expected 'maxWriteBatchSize' to be an integer but it's a BSON %s", element.Value().Type)
+			i64, err := intFromRawElement(element, "maxWriteBatchSize", 0, math.MaxUint32)
+			if err != nil {
+				desc.LastError = err
 				return desc
 			}
 			desc.MaxBatchCount = uint32(i64)
@@ -337,19 +354,19 @@ func NewServerDescription(addr address.Address, response bson.Raw) description.S
 			}
 			desc.CanonicalAddr = address.Address(me).Canonicalize()
 		case "maxWireVersion":
-			verMax, ok := element.Value().AsInt64OK()
+			verMax, err := intFromRawElement(element, "maxWireVersion", math.MinInt32, math.MaxInt32)
+			if err != nil {
+				desc.LastError = err
+				return desc
+			}
 			versionRange.Max = int32(verMax)
-			if !ok {
-				desc.LastError = fmt.Errorf("expected 'maxWireVersion' to be an integer but it's a BSON %s", element.Value().Type)
-				return desc
-			}
 		case "minWireVersion":
-			verMin, ok := element.Value().AsInt64OK()
-			versionRange.Min = int32(verMin)
-			if !ok {
-				desc.LastError = fmt.Errorf("expected 'minWireVersion' to be an integer but it's a BSON %s", element.Value().Type)
+			verMin, err := intFromRawElement(element, "minWireVersion", math.MinInt32, math.MaxInt32)
+			if err != nil {
+				desc.LastError = err
 				return desc
 			}
+			versionRange.Min = int32(verMin)
 		case "msg":
 			msg, ok = element.Value().StringValueOK()
 			if !ok {
@@ -411,9 +428,9 @@ func NewServerDescription(addr address.Address, response bson.Raw) description.S
 				return desc
 			}
 		case "setVersion":
-			i64, ok := element.Value().AsInt64OK()
-			if !ok {
-				desc.LastError = fmt.Errorf("expected 'setVersion' to be an integer but it's a BSON %s", element.Value().Type)
+			i64, err := intFromRawElement(element, "setVersion", 0, math.MaxUint32)
+			if err != nil {
+				desc.LastError = err
 				return desc
 			}
 			desc.SetVersion = uint32(i64)
