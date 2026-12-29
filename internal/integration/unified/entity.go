@@ -235,6 +235,11 @@ type EntityMap struct {
 	// ClientEncryption.Close() calls Disconnect on the keyVaultClient.
 	// EntityMap.close() must skip calling Disconnect on any client entity referenced in keyVaultClientIDs.
 	keyVaultClientIDs map[string]bool
+	// initialClusterTime is the internal client's cluster time collected after
+	// initialData is processed. When set, every session entity's cluster time
+	// is advanced to it so the cluster time is gossiped to any mongos used by
+	// the test.
+	initialClusterTime bson.Raw
 }
 
 func (em *EntityMap) isClosed() bool {
@@ -868,6 +873,12 @@ func (em *EntityMap) addSessionEntity(entityOptions *entityOptions) error {
 	sess, err := client.StartSession(sessionOpts)
 	if err != nil {
 		return fmt.Errorf("error starting session: %w", err)
+	}
+
+	if em.initialClusterTime != nil {
+		if err := sess.AdvanceClusterTime(em.initialClusterTime); err != nil {
+			return fmt.Errorf("error advancing cluster time for session %q: %w", entityOptions.ID, err)
+		}
 	}
 
 	em.sessions[entityOptions.ID] = sess

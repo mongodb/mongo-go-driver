@@ -255,7 +255,6 @@ var skipTests = map[string][]skipCase{
 	"Convert transactions spec tests to unified test format (GODRIVER-2016)": {
 		{
 			tests: []string{
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/callback-retry.json/callback_is_not_retried_after_non-transient_error_(DuplicateKeyError)",
 				"TestUnifiedSpec/transactions-convenient-api/tests/unified/callback-retry.json/callback_succeeds_after_multiple_connection_errors",
 				"TestUnifiedSpec/transactions-convenient-api/tests/unified/commit-retry.json/commitTransaction_retry_only_overwrites_write_concern_w_option",
 				"TestUnifiedSpec/transactions-convenient-api/tests/unified/commit-retry.json/commit_is_not_retried_after_MaxTimeMSExpired_error",
@@ -846,41 +845,6 @@ var skipTests = map[string][]skipCase{
 		},
 	},
 
-	// TODO(GODRIVER-3137): Gossip cluster time from internal MongoClient to
-	// session entities.
-	"Must advance cluster times in unified spec runner (GODRIVER-3137)": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/transactions/tests/unified/mongos-unpin.json/unpin_after_TransientTransactionError_error_on_commit",
-				// This test fails with the same error as GODRIVER-3137, but is not
-				// directly referenced as an impacted test case by DRIVERS-2816. It
-				// seems likely that the same change will resolve the failure, so I'm
-				// including it here.
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/poc-transactions-convenient-api.json/withTransaction_and_no_transaction_options_set",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/poc-transactions-convenient-api.json/withTransaction_inherits_transaction_options_from_client",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/poc-transactions-convenient-api.json/withTransaction_inherits_transaction_options_from_defaultTransactionOptions",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/poc-transactions-convenient-api.json/withTransaction_explicit_transaction_options",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/poc-transactions-mongos-pin-auto.json/remain_pinned_after_non-transient_Interrupted_error_on_insertOne",
-				"TestUnifiedSpec/unified-test-format/tests/valid-pass/poc-transactions-mongos-pin-auto.json/unpin_after_transient_error_within_a_transaction",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/callback-aborts.json/withTransaction_succeeds_if_callback_aborts",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/callback-aborts.json/withTransaction_still_succeeds_if_callback_aborts_and_runs_extra_op",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/callback-commits.json/withTransaction_succeeds_if_callback_commits",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/callback-commits.json/withTransaction_still_succeeds_if_callback_commits_and_runs_extra_op",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/commit.json/withTransaction_commits_after_callback_returns",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/commit.json/withTransaction_commits_after_callback_returns_(second_transaction)",
-			},
-		},
-		{
-			tests: []string{
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/transaction-options.json/withTransaction_and_no_transaction_options_set",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/transaction-options.json/withTransaction_inherits_transaction_options_from_client",
-				"TestUnifiedSpec/transactions-convenient-api/tests/unified/transaction-options.json/withTransaction_inherits_transaction_options_from_defaultTransactionOptions",
-				"TestUnifiedSpec/transactions/tests/unified/client-bulkWrite.json/client_bulkWrite_in_a_transaction",
-			},
-			topologies: []string{"load-balanced"},
-		},
-	},
-
 	// The Go Driver does not support "iteration" mode for cursors. That is,
 	// we do not apply the timeout used to construct the cursor when using the
 	// cursor, rather we apply the context-level timeout if one is provided. It's
@@ -995,7 +959,6 @@ var skipTests = map[string][]skipCase{
 			tests: []string{
 				"TestUnifiedSpec/transactions/tests/unified/commit.json/reset_session_state_commit",
 				"TestUnifiedSpec/transactions/tests/unified/commit.json/reset_session_state_abort",
-				"TestUnifiedSpec/transactions/tests/unified/retryable-writes.json/increment_txnNumber",
 			},
 		},
 	},
