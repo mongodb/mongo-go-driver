@@ -241,6 +241,44 @@ func redactFinishedInformationResponse(info finishedInformation) bson.Raw {
 	return bson.Raw{}
 }
 
+// redactedErrorMessage replaces the message of a redacted server error.
+const redactedErrorMessage = "REDACTED"
+
+// redactFinishedInformationError returns the error to report for a finished
+// command. For a security sensitive command, a server-side error is replaced by
+// one that keeps only the code, the code name and the error labels: the
+// remaining fields hold the server error message and the raw reply, which is
+// the same document redactFinishedInformationResponse blanks on a success. A
+// client-side error, such as a network error, carries no server data and is
+// returned as it is.
+func redactFinishedInformationError(info finishedInformation) error {
+	if !info.redacted || info.cmdErr == nil {
+		return info.cmdErr
+	}
+
+	// Raw is set only by the paths that build an Error from a server reply, so
+	// it distinguishes a server-side error from a network error that Execute
+	// wrapped in an Error to attach retryability labels.
+	var cmdErr Error
+	if errors.As(info.cmdErr, &cmdErr) && cmdErr.Raw != nil {
+		return Error{
+			Code:    cmdErr.Code,
+			Name:    cmdErr.Name,
+			Labels:  cmdErr.Labels,
+			Message: redactedErrorMessage,
+		}
+	}
+
+	// The legacy handshake carries speculativeAuthenticate over OP_QUERY, and
+	// QueryFailureError formats its whole response document into the message.
+	var queryErr QueryFailureError
+	if errors.As(info.cmdErr, &queryErr) {
+		return QueryFailureError{Message: queryErr.Message}
+	}
+
+	return info.cmdErr
+}
+
 // OperationBatches contains the documents that are split when executing a write command that potentially
 // has more documents than can fit in a single command.
 type OperationBatches interface {
@@ -2236,7 +2274,8 @@ func (op Operation) publishFinishedEvent(ctx context.Context, info finishedInfor
 	if op.canLogCommandMessage() && !info.success() {
 		host, port, _ := net.SplitHostPort(info.serverAddress.String())
 
-		formattedReply := logger.FormatString(info.cmdErr.Error(), op.Logger.MaxDocumentLength)
+		formattedReply := logger.FormatString(
+			redactFinishedInformationError(info).Error(), op.Logger.MaxDocumentLength)
 
 		op.Logger.Print(logger.LevelDebug,
 			logger.ComponentCommand,
@@ -2282,7 +2321,7 @@ func (op Operation) publishFinishedEvent(ctx context.Context, info finishedInfor
 	}
 
 	failedEvent := &event.CommandFailedEvent{
-		Failure:              info.cmdErr,
+		Failure:              redactFinishedInformationError(info),
 		CommandFinishedEvent: finished,
 	}
 	op.CommandMonitor.Failed(ctx, failedEvent)
