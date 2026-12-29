@@ -578,7 +578,10 @@ func (mb *modelBatches) processResponse(ctx context.Context, resp bsoncore.Docum
 		if err != nil {
 			return err
 		}
-		if int(cur.Idx) >= len(mb.cursorHandlers) {
+		// The server picks "idx", so it can name an operation that is not in
+		// this batch. Entries that cannot be mapped back to a write are
+		// skipped rather than indexed.
+		if cur.Idx < 0 || int(cur.Idx) >= len(mb.cursorHandlers) {
 			continue
 		}
 		ok = mb.cursorHandlers[int(cur.Idx)](&cur, cursor.Current) && ok

@@ -153,6 +153,10 @@ func (bw *bulkWrite) runBatch(ctx context.Context, batch bulkWriteBatch) (BulkWr
 		batchRes.ModifiedCount = res.NModified
 		batchRes.UpsertedCount = int64(len(res.Upserted))
 		for _, upsert := range res.Upserted {
+			if upsert.Index < 0 || upsert.Index >= int64(len(batch.indexes)) {
+				return BulkWriteResult{}, batchErr, fmt.Errorf(
+					"upserted document has an 'index' value outside the batch: %d", upsert.Index)
+			}
 			batchRes.UpsertedIDs[int64(batch.indexes[upsert.Index])] = upsert.ID
 		}
 	}
@@ -160,6 +164,10 @@ func (bw *bulkWrite) runBatch(ctx context.Context, batch bulkWriteBatch) (BulkWr
 	batchErr.WriteErrors = make([]BulkWriteError, 0, len(writeErrors))
 	convWriteErrors := writeErrorsFromDriverWriteErrors(writeErrors)
 	for _, we := range convWriteErrors {
+		if we.Index < 0 || we.Index >= len(batch.models) {
+			return BulkWriteResult{}, batchErr, fmt.Errorf(
+				"write error has an 'index' value outside the batch: %d", we.Index)
+		}
 		request := batch.models[we.Index]
 		we.Index = batch.indexes[we.Index]
 		batchErr.WriteErrors = append(batchErr.WriteErrors, BulkWriteError{
