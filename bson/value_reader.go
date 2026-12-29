@@ -299,10 +299,33 @@ func readBytes(src byteSrc, n int) ([]byte, error) {
 	return buf, nil
 }
 
+// bytesRemaining returns the number of bytes left in the innermost document or
+// array being read, taken from the length that document declared. It returns
+// -1 before any enclosing length has been read, when there is nothing to
+// measure against.
+func (vr *valueReader) bytesRemaining() int64 {
+	for frame := vr.frame; frame >= 0; frame-- {
+		if end := vr.stack[frame].end; end > 0 {
+			return end - vr.src.pos()
+		}
+	}
+
+	return -1
+}
+
 // readBytesValueReader returns a subslice [offset, offset+length) or EOF.
 func (vr *valueReader) readBytes(n int32) ([]byte, error) {
 	if n < 0 {
 		return nil, fmt.Errorf("invalid length: %d", n)
+	}
+
+	// A streaming source sizes its read buffer from n before any of those bytes
+	// arrive, so measure n against what the enclosing document has left first. A
+	// value that runs past the end of its own document is malformed whichever
+	// source is in use, and rejecting it here keeps the length out of the
+	// allocation.
+	if rem := vr.bytesRemaining(); rem >= 0 && int64(n) > rem {
+		return nil, fmt.Errorf("invalid length %d: exceeds the %d bytes remaining in the enclosing document", n, rem)
 	}
 
 	return readBytes(vr.src, int(n))
@@ -897,7 +920,7 @@ func (vr *valueReader) readString() (string, error) {
 		return "", fmt.Errorf("invalid string length: %d", length)
 	}
 
-	raw, err := readBytes(vr.src, int(length))
+	raw, err := vr.readBytes(length)
 	if err != nil {
 		return "", err
 	}
