@@ -323,8 +323,8 @@ func TestGetDecoder(t *testing.T) {
 			require.Equal(t, ctxT, wantCtx.Type())
 
 			optsV.FieldByIndex(f.Index).SetBool(true)
-			gotDec := getDecoder(nil, &opts, nil)
-			gotCtx := reflect.ValueOf(gotDec).Elem().Field(0)
+			gotDec := getDecoder(&opts, nil)
+			gotCtx := reflect.ValueOf(gotDec).Field(0)
 			require.Equal(t, ctxT, gotCtx.Type())
 
 			assert.True(t, gotCtx.Equal(wantCtx), "expected %v: %v, got: %v", ctxT, wantCtx, gotCtx)
