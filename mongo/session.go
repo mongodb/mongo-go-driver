@@ -107,7 +107,9 @@ func (s *Session) EndSession(ctx context.Context) {
 
 // WithTransaction starts a transaction on this session and runs the fn
 // callback. Errors with the TransientTransactionError and
-// UnknownTransactionCommitResult labels are retried for up to 120 seconds.
+// UnknownTransactionCommitResult labels are retried for up to the Client's
+// Timeout, or for up to 120 seconds if the Client's Timeout is not set. If the
+// Client's Timeout is set to 0, retries are not time-limited.
 // Inside the callback, the SessionContext must be used as the Context parameter
 // for any operations that should be part of the transaction. If the ctx
 // parameter already has a Session attached to it, it will be replaced by this
@@ -139,9 +141,19 @@ func (s *Session) WithTransaction(
 	if s.client.timeout != nil {
 		transTimeout = *s.client.timeout
 	}
+
+	// A client-level Timeout of 0 means "no timeout" per the CSOT
+	// specification, so no retry deadline is applied in that case. A nil
+	// channel never becomes ready, so the select statements below that read
+	// from timeoutC never take that branch.
+	var timeoutC <-chan time.Time
+	if transTimeout > 0 {
+		timer := time.NewTimer(transTimeout)
+		defer timer.Stop()
+		timeoutC = timer.C
+	}
+
 	startTime := time.Now()
-	timeout := time.NewTimer(transTimeout)
-	defer timeout.Stop()
 	var expDur time.Duration
 	var err error
 	for {
@@ -153,12 +165,12 @@ func (s *Session) WithTransaction(
 				expDur = backoffMax
 			}
 			backoff := randutil.JitterDuration(expDur)
-			if time.Since(startTime)+backoff > transTimeout {
+			if transTimeout > 0 && time.Since(startTime)+backoff > transTimeout {
 				return nil, timeoutError{Wrapped: err}
 			}
 			sleep := time.NewTimer(backoff)
 			select {
-			case <-timeout.C:
+			case <-timeoutC:
 				sleep.Stop()
 				return nil, timeoutError{Wrapped: err}
 			case <-sleep.C:
@@ -180,7 +192,7 @@ func (s *Session) WithTransaction(
 			}
 
 			select {
-			case <-timeout.C:
+			case <-timeoutC:
 				return nil, timeoutError{Wrapped: err}
 			default:
 			}
@@ -224,7 +236,7 @@ func (s *Session) WithTransaction(
 			if errors.As(err, &cerr) {
 				if cerr.HasErrorLabel(driver.UnknownTransactionCommitResult) && !cerr.IsMaxTimeMSExpiredError() {
 					select {
-					case <-timeout.C:
+					case <-timeoutC:
 						return res, timeoutError{Wrapped: err}
 					default:
 					}
