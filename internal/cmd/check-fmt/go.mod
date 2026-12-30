@@ -2,7 +2,7 @@ module go.mongodb.org/mongo-driver/v2/internal/cmd/check-fmt
 
 go 1.26.7
 
-require github.com/bitfield/script v0.25.2
+require github.com/bitfield/script v0.25.3
 
 require (
 	github.com/itchyny/gojq v0.12.19 // indirect
