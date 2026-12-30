@@ -128,6 +128,89 @@ func marshal(
 	return buf.Bytes(), nil
 }
 
+// marshalNoCopy behaves like marshal, except that when val is already raw BSON
+// ([]byte, bson.Raw, or bsoncore.Document) and the default registry is in use,
+// it validates the declared document prefix and returns a slice of the caller's
+// backing buffer without copying. Callers must not retain the returned slice
+// past the synchronous operation.
+func marshalNoCopy(
+	val any,
+	bsonOpts *options.BSONOptions,
+	registry *bson.Registry,
+) (bsoncore.Document, error) {
+	if registry == nil {
+		registry = defaultRegistry
+	}
+	if val == nil {
+		return nil, ErrNilDocument
+	}
+	if registry == defaultRegistry {
+		var doc bsoncore.Document
+		var isRaw bool
+		switch v := val.(type) {
+		case []byte:
+			doc = v
+			isRaw = true
+		case bson.Raw:
+			doc = bsoncore.Document(v)
+			isRaw = true
+		case bsoncore.Document:
+			doc = v
+			isRaw = true
+		}
+		if isRaw {
+			length, rem, ok := bsoncore.ReadLength(doc)
+			if !ok {
+				return nil, MarshalError{Value: val, Err: bsoncore.NewInsufficientBytesError(doc, rem)}
+			}
+			if int(length) > len(doc) {
+				return nil, MarshalError{Value: val, Err: bsoncore.NewDocumentLengthError(int(length), len(doc))}
+			}
+			if length < 5 {
+				return nil, MarshalError{Value: val, Err: bsoncore.ErrInvalidLength}
+			}
+			// Bound the slice to the declared BSON length before validating so
+			// trailing bytes cannot complete an element past the document boundary.
+			doc = doc[:length]
+			if err := doc.Validate(); err != nil {
+				return nil, MarshalError{Value: val, Err: err}
+			}
+			return doc, nil
+		}
+	}
+	return marshal(val, bsonOpts, registry)
+}
+
+// ensureIDNoDecode inserts the given ObjectID as an element named "_id" at the
+// beginning of the given BSON document if there is not an "_id" already.
+// Unlike ensureID, it does not decode an existing "_id" field.
+func ensureIDNoDecode(doc bsoncore.Document, oid bson.ObjectID) bsoncore.Document {
+	if _, err := doc.LookupErr("_id"); err == nil {
+		return doc
+	}
+	doc, _ = prependObjectID(doc, oid)
+	return doc
+}
+
+func prependObjectID(olddoc bsoncore.Document, oid bson.ObjectID) (bsoncore.Document, bson.ObjectID) {
+	// Reserve an extra 17 bytes for the "_id" field we're about to add:
+	// type (1) + "_id" (3) + terminator (1) + object ID (12)
+	const extraSpace = 17
+	doc := make(bsoncore.Document, 0, len(olddoc)+extraSpace)
+	_, doc = bsoncore.ReserveLength(doc)
+	if oid.IsZero() {
+		oid = bson.NewObjectID()
+	}
+	doc = bsoncore.AppendObjectIDElement(doc, "_id", oid)
+
+	// Remove and re-write the BSON document length header.
+	const int32Len = 4
+	doc = append(doc, olddoc[int32Len:]...)
+	doc = bsoncore.UpdateLength(doc, 0, int32(len(doc)))
+
+	return doc, oid
+}
+
 // ensureID inserts the given ObjectID as an element named "_id" at the
 // beginning of the given BSON document if there is not an "_id" already.
 // If the given ObjectID is bson.NilObjectID, a new object ID will be
@@ -163,24 +246,7 @@ func ensureID(
 
 	// We couldn't find an "_id" element, so add one with the value of the
 	// provided ObjectID.
-
-	olddoc := doc
-
-	// Reserve an extra 17 bytes for the "_id" field we're about to add:
-	// type (1) + "_id" (3) + terminator (1) + object ID (12)
-	const extraSpace = 17
-	doc = make(bsoncore.Document, 0, len(olddoc)+extraSpace)
-	_, doc = bsoncore.ReserveLength(doc)
-	if oid.IsZero() {
-		oid = bson.NewObjectID()
-	}
-	doc = bsoncore.AppendObjectIDElement(doc, "_id", oid)
-
-	// Remove and re-write the BSON document length header.
-	const int32Len = 4
-	doc = append(doc, olddoc[int32Len:]...)
-	doc = bsoncore.UpdateLength(doc, 0, int32(len(doc)))
-
+	doc, oid = prependObjectID(doc, oid)
 	return doc, oid, nil
 }
 
