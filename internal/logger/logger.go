@@ -187,7 +187,10 @@ func selectLogSink(sink LogSink) (LogSink, *os.File, error) {
 	}
 
 	if path != "" {
-		logFile, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o666)
+		// The log holds command and reply documents, so the file is created
+		// readable and writable by the owner only. An existing file keeps
+		// the permissions it already has.
+		logFile, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			return nil, nil, fmt.Errorf("unable to open log file: %w", err)
 		}

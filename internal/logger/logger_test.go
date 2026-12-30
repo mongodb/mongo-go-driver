@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -321,6 +323,36 @@ func TestSelectLogSink(t *testing.T) {
 				t.Errorf("expected %+v, got %+v", tcase.expected, actual)
 			}
 		})
+	}
+}
+
+func TestSelectLogSinkFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows applies only the owner write bit of the file mode")
+	}
+
+	path := filepath.Join(t.TempDir(), "mongodb.log")
+	t.Setenv(logSinkPathEnvVar, path)
+
+	_, logFile, err := selectLogSink(nil)
+	if err != nil {
+		t.Fatalf("selectLogSink error: %v", err)
+	}
+	if logFile == nil {
+		t.Fatalf("expected a log file for %s=%q", logSinkPathEnvVar, path)
+	}
+
+	defer func() {
+		_ = logFile.Close()
+	}()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat error: %v", err)
+	}
+
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		t.Errorf("log file created with permissions %v, want no group or other access", perm)
 	}
 }
 
