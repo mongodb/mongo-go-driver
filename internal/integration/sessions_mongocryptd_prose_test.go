@@ -112,7 +112,8 @@ func TestSessionsMongocryptdProse(t *testing.T) {
 		MinServerVersion("4.2").
 		Topologies(mtest.ReplicaSet, mtest.Sharded).
 		CreateCollection(false).
-		CreateClient(false)
+		CreateClient(false).
+		DSC("forbid")
 
 	// Create a new instance of mtest (MongoDB testing framework) for this
 	// test and configure it to control server versions.

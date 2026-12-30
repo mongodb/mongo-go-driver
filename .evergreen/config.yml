@@ -187,8 +187,8 @@ functions:
       params:
         binary: bash
         env:
-          GO_BUILD_TAGS: "cse,mongointernal"
-        include_expansions_in_env: ["TOPOLOGY", "AUTH", "SSL", "SKIP_CSOT_TESTS", "MONGODB_URI", "CRYPT_SHARED_LIB_PATH", "SKIP_CRYPT_SHARED_LIB", "RACE", "MONGO_GO_DRIVER_COMPRESSOR", "REQUIRE_API_VERSION", "LOAD_BALANCER"]
+          GO_BUILD_TAGS: ${GO_BUILD_TAGS|cse,mongointernal}
+        include_expansions_in_env: ["TOPOLOGY", "AUTH", "SSL", "SKIP_CSOT_TESTS", "MONGODB_URI", "CRYPT_SHARED_LIB_PATH", "SKIP_CRYPT_SHARED_LIB", "RACE", "MONGO_GO_DRIVER_COMPRESSOR", "REQUIRE_API_VERSION", "LOAD_BALANCER", "DSC"]
         args: [*task-runner, setup-test]
     - command: subprocess.exec
       type: test
@@ -1434,6 +1434,17 @@ tasks:
           VERSION: "latest"
           TOPOLOGY: "replica_set"
       - func: "run-search-index-tests"
+  - name: "test-dsc"
+    tags: ["dsc"]
+    commands:
+      - func: run-tests
+        vars:
+          TOPOLOGY: "replica_set"
+          AUTH: "noauth"
+          SSL: "nossl"
+          DSC: "dsc"
+          # CSFLE has no interaction with disaggregated storage.
+          GO_BUILD_TAGS: "mongointernal"
 axes:
   - id: version
     display_name: MongoDB Version
@@ -1778,6 +1789,48 @@ task_groups:
     setup_group_timeout_secs: 1800
     tasks:
       - test-search-index
+  - name: test-dsc-task-group
+    setup_group_can_fail_task: true
+    setup_group_timeout_secs: 1800
+    teardown_task_can_fail_task: true
+    setup_group:
+      - func: setup-system
+      - command: ec2.assume_role
+        params:
+          role_arn: arn:aws:iam::664315256653:role/disagg-storage-tf-project-ro
+      - command: subprocess.exec
+        params:
+          working_dir: src/go.mongodb.org/mongo-driver
+          binary: bash
+          include_expansions_in_env: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, DSC_SLS_TAG, DSC_MONGOD_TAG]
+          args:
+            - ${DRIVERS_TOOLS}/.evergreen/disagg/setup.sh
+      - command: expansions.update
+        params:
+          file: src/go.mongodb.org/mongo-driver/dsc-expansion.yml
+    teardown_task:
+      - command: subprocess.exec
+        params:
+          working_dir: src/go.mongodb.org/mongo-driver
+          binary: bash
+          args:
+            - ${DRIVERS_TOOLS}/.evergreen/disagg/teardown.sh
+      - func: teardown
+      - func: handle-test-artifacts
+      - command: s3.put
+        params:
+          aws_key: ${AWS_ACCESS_KEY_ID}
+          aws_secret: ${AWS_SECRET_ACCESS_KEY}
+          aws_session_token: ${AWS_SESSION_TOKEN}
+          optional: true
+          local_file: src/go.mongodb.org/mongo-driver/sls-logs.txt.gz
+          remote_file: ${build_variant}/${revision}/${version_id}/${build_id}/logs/${task_id}-${execution}-sls-logs.txt.gz
+          bucket: ${aws_bucket}
+          permissions: public-read
+          content_type: application/x-gzip
+          display_name: "sls-logs.txt.gz"
+    tasks:
+      - test-dsc
 buildvariants:
   - name: static-analysis
     tags: ["pullrequest"]
@@ -1985,6 +2038,15 @@ buildvariants:
     display_name: "Search Index ${version} ${os-faas-80}"
     tasks:
       - test-search-index-task-group
+  - name: dsc-test
+    display_name: "Disaggregated Storage (DSC)"
+    run_on:
+      - ubuntu2204-large
+    expansions:
+      GO_DIST: "/opt/golang/go1.26"
+      DEFAULT_TASK: evg-test-dsc
+    tasks:
+      - test-dsc-task-group
   - name: testgcpkms-variant
     display_name: "GCP KMS"
     run_on:

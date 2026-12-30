@@ -67,7 +67,7 @@ func TestCollection(t *testing.T) {
 		})
 
 		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
-		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet)
+		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).DSC("forbid")
 		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			doc := bson.D{{"_id", 1}}
 			_, err := mt.Coll.InsertOne(context.Background(), doc)
@@ -376,7 +376,7 @@ func TestCollection(t *testing.T) {
 			assert.Equal(mt, numDocs+1, gotIndex, "expected index %v, got %v", numDocs+1, gotIndex)
 		})
 		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
-		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet)
+		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).DSC("forbid")
 		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			_, err := mt.Coll.InsertMany(context.Background(), []any{bson.D{{"_id", 1}}})
 			we, ok := err.(mongo.BulkWriteException)
@@ -422,13 +422,15 @@ func TestCollection(t *testing.T) {
 			assert.True(mt, gotCode == errorCappedCollDeleteLegacy || gotCode == errorCappedCollDelete,
 				"expected error code %v or %v, got %v", errorCappedCollDeleteLegacy, errorCappedCollDelete, gotCode)
 		})
-		mt.RunOpts("write concern error", mtest.NewOptions().Topologies(mtest.ReplicaSet), func(mt *mtest.T) {
+		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
+		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).DSC("forbid")
+		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			// 2.6 returns right away if the document doesn't exist
 			filter := bson.D{{"x", 1}}
 			_, err := mt.Coll.InsertOne(context.Background(), filter)
 			require.NoError(mt, err, "InsertOne error: %v", err)
 
-			mt.CloneCollection(options.Collection().SetWriteConcern(impossibleWc))
+			mt.CloneCollection(wcCollOpts)
 			_, err = mt.Coll.DeleteOne(context.Background(), filter)
 			we, ok := err.(mongo.WriteException)
 			assert.True(mt, ok, "expected error type %T, got %T", mongo.WriteException{}, err)
@@ -491,13 +493,15 @@ func TestCollection(t *testing.T) {
 			assert.True(mt, gotCode == errorCappedCollDeleteLegacy || gotCode == errorCappedCollDelete,
 				"expected error code %v or %v, got %v", errorCappedCollDeleteLegacy, errorCappedCollDelete, gotCode)
 		})
-		mt.RunOpts("write concern error", mtest.NewOptions().Topologies(mtest.ReplicaSet), func(mt *mtest.T) {
+		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
+		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).DSC("forbid")
+		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			// 2.6 server returns right away if the document doesn't exist
 			filter := bson.D{{"x", 1}}
 			_, err := mt.Coll.InsertOne(context.Background(), filter)
 			require.NoError(mt, err, "InsertOne error: %v", err)
 
-			mt.CloneCollection(options.Collection().SetWriteConcern(impossibleWc))
+			mt.CloneCollection(wcCollOpts)
 			_, err = mt.Coll.DeleteMany(context.Background(), filter)
 			we, ok := err.(mongo.WriteException)
 			assert.True(mt, ok, "expected error type %v, got %v", mongo.WriteException{}, err)
@@ -574,14 +578,16 @@ func TestCollection(t *testing.T) {
 			gotCode := we.WriteErrors[0].Code
 			assert.Equal(mt, errorModifiedID, gotCode, "expected error code %v, got %v", errorModifiedID, gotCode)
 		})
-		mt.RunOpts("write concern error", mtest.NewOptions().Topologies(mtest.ReplicaSet), func(mt *mtest.T) {
+		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
+		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).DSC("forbid")
+		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			// 2.6 returns right away if the document doesn't exist
 			filter := bson.D{{"_id", "foo"}}
 			update := bson.D{{"$set", bson.D{{"pi", 3.14159}}}}
 			_, err := mt.Coll.InsertOne(context.Background(), filter)
 			require.NoError(mt, err, "InsertOne error: %v", err)
 
-			mt.CloneCollection(options.Collection().SetWriteConcern(impossibleWc))
+			mt.CloneCollection(wcCollOpts)
 			_, err = mt.Coll.UpdateOne(context.Background(), filter, update)
 			we, ok := err.(mongo.WriteException)
 			assert.True(mt, ok, "expected error type %v, got %v", mongo.WriteException{}, err)
@@ -690,14 +696,16 @@ func TestCollection(t *testing.T) {
 			assert.True(mt, ok, "expected ServerError, got %v", err)
 			assert.True(mt, se.HasErrorCode(errorModifiedID), "expected error code %v, got %v", errorModifiedID, err)
 		})
-		mt.RunOpts("write concern error", mtest.NewOptions().Topologies(mtest.ReplicaSet), func(mt *mtest.T) {
+		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
+		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).DSC("forbid")
+		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			// 2.6 returns right away if the document doesn't exist
 			id := "foo"
 			update := bson.D{{"$set", bson.D{{"pi", 3.14159}}}}
 			_, err := mt.Coll.InsertOne(context.Background(), bson.D{{"_id", id}})
 			require.NoError(mt, err, "InsertOne error: %v", err)
 
-			mt.CloneCollection(options.Collection().SetWriteConcern(impossibleWc))
+			mt.CloneCollection(wcCollOpts)
 			_, err = mt.Coll.UpdateByID(context.Background(), id, update)
 			we, ok := err.(mongo.WriteException)
 			assert.True(mt, ok, "expected error type %v, got %v", mongo.WriteException{}, err)
@@ -756,14 +764,16 @@ func TestCollection(t *testing.T) {
 			gotCode := we.WriteErrors[0].Code
 			assert.Equal(mt, errorModifiedID, gotCode, "expected error code %v, got %v", errorModifiedID, gotCode)
 		})
-		mt.RunOpts("write concern error", mtest.NewOptions().Topologies(mtest.ReplicaSet), func(mt *mtest.T) {
+		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
+		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).DSC("forbid")
+		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			// 2.6 returns right away if the document doesn't exist
 			filter := bson.D{{"_id", "foo"}}
 			update := bson.D{{"$set", bson.D{{"pi", 3.14159}}}}
 			_, err := mt.Coll.InsertOne(context.Background(), filter)
 			require.NoError(mt, err, "InsertOne error: %v", err)
 
-			mt.CloneCollection(options.Collection().SetWriteConcern(impossibleWc))
+			mt.CloneCollection(wcCollOpts)
 			_, err = mt.Coll.UpdateMany(context.Background(), filter, update)
 			we, ok := err.(mongo.WriteException)
 			assert.True(mt, ok, "expected error type %v, got %v", mongo.WriteException{}, err)
@@ -819,14 +829,16 @@ func TestCollection(t *testing.T) {
 			assert.True(mt, gotCode == errorModifiedID || gotCode == errorModifiedIDLegacy,
 				"expected error code %v or %v, got %v", errorModifiedID, errorModifiedIDLegacy, gotCode)
 		})
-		mt.RunOpts("write concern error", mtest.NewOptions().Topologies(mtest.ReplicaSet), func(mt *mtest.T) {
+		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
+		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).DSC("forbid")
+		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			// 2.6 returns right away if document doesn't exist
 			filter := bson.D{{"_id", "foo"}}
 			replacement := bson.D{{"pi", 3.14159}}
 			_, err := mt.Coll.InsertOne(context.Background(), filter)
 			require.NoError(mt, err, "InsertOne error: %v", err)
 
-			mt.CloneCollection(options.Collection().SetWriteConcern(impossibleWc))
+			mt.CloneCollection(wcCollOpts)
 			_, err = mt.Coll.ReplaceOne(context.Background(), filter, replacement)
 			we, ok := err.(mongo.WriteException)
 			assert.True(mt, ok, "expected error type %v, got %v", mongo.WriteException{}, err)
@@ -876,7 +888,7 @@ func TestCollection(t *testing.T) {
 			assert.Equal(mt, mongo.ErrMapForOrderedArgument{"hint"}, err, "expected error %v, got %v", mongo.ErrMapForOrderedArgument{"hint"}, err)
 		})
 		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
-		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).MinServerVersion("3.6").CollectionOptions(wcCollOpts)
+		wcTestOpts := mtest.NewOptions().Topologies(mtest.ReplicaSet).MinServerVersion("3.6").CollectionOptions(wcCollOpts).DSC("forbid")
 		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			pipeline := mongo.Pipeline{{{"$out", mt.Coll.Name()}}}
 			cursor, err := mt.Coll.Aggregate(context.Background(), pipeline)
@@ -1411,7 +1423,7 @@ func TestCollection(t *testing.T) {
 			}
 		})
 		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
-		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).MinServerVersion("3.2")
+		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).MinServerVersion("3.2").DSC("forbid")
 		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			err := mt.Coll.FindOneAndDelete(context.Background(), bson.D{{"x", 3}}).Err()
 			we, ok := err.(mongo.WriteException)
@@ -1487,7 +1499,7 @@ func TestCollection(t *testing.T) {
 			}
 		})
 		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
-		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).MinServerVersion("3.2")
+		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).MinServerVersion("3.2").DSC("forbid")
 		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			filter := bson.D{{"x", 3}}
 			replacement := bson.D{{"y", 3}}
@@ -1569,7 +1581,7 @@ func TestCollection(t *testing.T) {
 			}
 		})
 		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
-		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).MinServerVersion("3.2")
+		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).MinServerVersion("3.2").DSC("forbid")
 		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			filter := bson.D{{"x", 3}}
 			update := bson.D{{"$set", bson.D{{"x", 6}}}}
@@ -1695,7 +1707,7 @@ func TestCollection(t *testing.T) {
 
 	mt.RunOpts("bulk write", noClientOpts, func(mt *mtest.T) {
 		wcCollOpts := options.Collection().SetWriteConcern(impossibleWc)
-		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).CreateClient(false)
+		wcTestOpts := mtest.NewOptions().CollectionOptions(wcCollOpts).Topologies(mtest.ReplicaSet).CreateClient(false).DSC("forbid")
 		mt.RunOpts("write concern error", wcTestOpts, func(mt *mtest.T) {
 			filter := bson.D{{"foo", "bar"}}
 			update := bson.D{{"$set", bson.D{{"foo", 10}}}}

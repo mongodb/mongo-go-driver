@@ -83,6 +83,7 @@ type T struct {
 	ssl                     *bool
 	collCreateOpts          *options.CreateCollectionOptionsBuilder
 	requireAPIVersion       *bool
+	dsc                     string
 
 	// options copied to sub-tests
 	clientType               ClientType
@@ -794,6 +795,23 @@ func verifyServerlessConstraint(expected string) error {
 	return nil
 }
 
+func verifyDSCConstraint(expected string) error {
+	switch expected {
+	case "require":
+		if !testContext.dsc {
+			return fmt.Errorf("test requires disaggregated storage")
+		}
+	case "forbid":
+		if testContext.dsc {
+			return fmt.Errorf("test forbids disaggregated storage")
+		}
+	case "allow", "":
+	default:
+		return fmt.Errorf("invalid value for dsc: %s", expected)
+	}
+	return nil
+}
+
 // verifyRunOnBlockConstraint returns an error if the current environment does not match the provided RunOnBlock.
 func verifyRunOnBlockConstraint(rob RunOnBlock) error {
 	if err := verifyVersionConstraints(rob.MinServerVersion, rob.MaxServerVersion); err != nil {
@@ -819,6 +837,9 @@ func verifyRunOnBlockConstraint(rob RunOnBlock) error {
 	}
 
 	if err := verifyServerlessConstraint(rob.Serverless); err != nil {
+		return err
+	}
+	if err := verifyDSCConstraint(rob.DSC); err != nil {
 		return err
 	}
 	if err := verifyServerParametersConstraints(rob.ServerParameters); err != nil {
@@ -870,6 +891,9 @@ func (t *T) verifyConstraints() error {
 	if t.requireAPIVersion != nil && *t.requireAPIVersion != testContext.requireAPIVersion {
 		return fmt.Errorf("test requires RequireAPIVersion value: %v, local RequireAPIVersion value: %v", *t.requireAPIVersion,
 			testContext.requireAPIVersion)
+	}
+	if err := verifyDSCConstraint(t.dsc); err != nil {
+		return err
 	}
 
 	// Check runOn blocks. The test can be executed if there are no blocks or at least block matches the current test

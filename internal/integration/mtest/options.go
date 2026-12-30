@@ -94,6 +94,7 @@ type RunOnBlock struct {
 	MaxServerVersion string                   `bson:"maxServerVersion"`
 	Topology         []TopologyKind           `bson:"topology"`
 	Serverless       string                   `bson:"serverless"`
+	DSC              string                   `bson:"dsc"`
 	ServerParameters map[string]bson.RawValue `bson:"serverParameters"`
 	Auth             *bool                    `bson:"auth"`
 	AuthEnabled      *bool                    `bson:"authEnabled"`
@@ -123,6 +124,7 @@ func (r *RunOnBlock) UnmarshalBSON(data []byte) error {
 		Topology         []TopologyKind           `bson:"topology"`
 		Topologies       []TopologyKind           `bson:"topologies"`
 		Serverless       string                   `bson:"serverless"`
+		DSC              string                   `bson:"dsc"`
 		ServerParameters map[string]bson.RawValue `bson:"serverParameters"`
 		Auth             *bool                    `bson:"auth"`
 		AuthEnabled      *bool                    `bson:"authEnabled"`
@@ -139,6 +141,7 @@ func (r *RunOnBlock) UnmarshalBSON(data []byte) error {
 	r.MinServerVersion = temp.MinServerVersion
 	r.MaxServerVersion = temp.MaxServerVersion
 	r.Serverless = temp.Serverless
+	r.DSC = temp.DSC
 	r.ServerParameters = temp.ServerParameters
 	r.Auth = temp.Auth
 	r.AuthEnabled = temp.AuthEnabled
@@ -313,6 +316,16 @@ func (op *Options) Enterprise(ent bool) *Options {
 func (op *Options) RequireAPIVersion(rav bool) *Options {
 	op.optFuncs = append(op.optFuncs, func(t *T) {
 		t.requireAPIVersion = &rav
+	})
+	return op
+}
+
+// DSC specifies whether this test should run against a disaggregated storage
+// cluster. Valid values are "require", "forbid", and "allow". By default, a
+// test will run regardless of whether disaggregated storage is used.
+func (op *Options) DSC(dsc string) *Options {
+	op.optFuncs = append(op.optFuncs, func(t *T) {
+		t.dsc = dsc
 	})
 	return op
 }
