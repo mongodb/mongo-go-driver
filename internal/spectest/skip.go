@@ -228,15 +228,6 @@ var skipTests = map[string][]skipCase{
 		},
 	},
 
-	// TODO(GODRIVER-3395): Ensure findOne does not set batchSize=1.
-	"Ensure findOne does not set batchSize=1 (GODRIVER-3395)": {
-		{
-			tests: []string{
-				"TestUnifiedSpec/crud/tests/unified/find.json/Find_with_batchSize_equal_to_limit",
-			},
-		},
-	},
-
 	// TODO(GODRIVER-2016): Convert transactions spec tests to unified test
 	// format.
 	"Convert transactions spec tests to unified test format (GODRIVER-2016)": {

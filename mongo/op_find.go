@@ -9,6 +9,7 @@ package mongo
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -131,7 +132,7 @@ func (f *findOp) command(dst []byte, desc description.SelectedServer) ([]byte, e
 		dst = bsoncore.AppendBooleanElement(dst, "awaitData", *f.awaitData)
 	}
 	if f.batchSize != nil {
-		dst = bsoncore.AppendInt32Element(dst, "batchSize", *f.batchSize)
+		dst = bsoncore.AppendInt32Element(dst, "batchSize", f.commandBatchSize())
 	}
 	if f.collation != nil {
 		if desc.WireVersion == nil || !driverutil.VersionRangeIncludes(*desc.WireVersion, 5) {
@@ -192,4 +193,17 @@ func (f *findOp) command(dst []byte, desc description.SelectedServer) ([]byte, e
 		dst = bsoncore.AppendBooleanElement(dst, "rawData", *f.rawData)
 	}
 	return appendAdditionalCmd(dst, f.additionalCmd)
+}
+
+// commandBatchSize returns the batchSize to send in the find command.
+//
+// When batchSize equals limit, the server returns every result in the first
+// batch but leaves the cursor open, so the driver has to run killCursors. The
+// CRUD spec requires sending limit+1 as the batchSize to avoid that.
+func (f *findOp) commandBatchSize() int32 {
+	batchSize := *f.batchSize
+	if f.limit != nil && *f.limit > 0 && int64(batchSize) == *f.limit && batchSize < math.MaxInt32 {
+		return batchSize + 1
+	}
+	return batchSize
 }
