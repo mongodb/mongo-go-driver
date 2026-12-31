@@ -34,7 +34,7 @@ type Cursor struct {
 	bc               batchCursor
 	batch            *bsoncore.Iterator
 	batchLength      int
-	decoder          bson.Decoder
+	decoder          *bson.Decoder
 	clientSession    *session.Client
 	clientTimeout    time.Duration
 	hasClientTimeout bool
@@ -150,9 +150,9 @@ func NewCursorFromDocuments(documents []any, preloadedErr error, registry *bson.
 	}
 
 	c := &Cursor{
-		bc:       driver.NewBatchCursorFromList(bsoncore.BuildArray(nil, values...)),
-		decoder:  getDecoder(nil, registry),
-		err:      preloadedErr,
+		bc:      driver.NewBatchCursorFromList(bsoncore.BuildArray(nil, values...)),
+		decoder: getDecoder(nil, registry),
+		err:     preloadedErr,
 	}
 
 	// Initialize batch and batchLength here. The underlying batch cursor will be preloaded with the
@@ -301,7 +301,7 @@ func (c *Cursor) next(ctx context.Context, nonBlocking bool) bool {
 	}
 }
 
-func getDecoder(opts *options.BSONOptions, reg *bson.Registry) bson.Decoder {
+func getDecoder(opts *options.BSONOptions, reg *bson.Registry) *bson.Decoder {
 	dec := bson.NewDecoder(nil)
 
 	if opts != nil {
@@ -338,12 +338,15 @@ func getDecoder(opts *options.BSONOptions, reg *bson.Registry) bson.Decoder {
 		dec.SetRegistry(reg)
 	}
 
-	return *dec
+	return dec
 }
 
 // Decode will unmarshal the current document into val and return any errors from the unmarshalling process without any
 // modification. If val is nil or is a typed nil, an error will be returned.
 func (c *Cursor) Decode(val any) error {
+	if c.decoder == nil {
+		return bson.Unmarshal(c.Current, val)
+	}
 	return c.decoder.Unmarshal(c.Current, val)
 }
 
