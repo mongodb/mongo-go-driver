@@ -761,3 +761,58 @@ func TestDecoderConfiguration(t *testing.T) {
 		assert.Equal(t, want, got, "expected and actual decode results do not match")
 	})
 }
+
+func TestDecoderUnmarshal(t *testing.T) {
+	t.Parallel()
+
+	type row struct{ Value int }
+	raw, err := Marshal(row{Value: 42})
+	require.NoError(t, err)
+	other, err := Marshal(D{{Key: "value", Value: 12.75}})
+	require.NoError(t, err)
+	stream := bytes.NewReader(raw)
+	dec := NewDecoder(NewDocumentReader(stream))
+	dec.AllowTruncatingDoubles()
+	var dst row
+	require.NoError(t, dec.Unmarshal(other, &dst))
+	require.Equal(t, 12, dst.Value)
+	for _, bad := range [][]byte{nil, raw[:2], raw[:len(raw)-1], append(bytes.Clone(raw), 0)} {
+		require.Error(t, dec.Unmarshal(bad, &dst))
+	}
+	require.Equal(t, len(raw), stream.Len())
+	require.NoError(t, dec.Decode(&dst))
+	require.Equal(t, 42, dst.Value)
+
+	var zero Decoder
+	require.NoError(t, zero.Unmarshal(raw, &dst))
+	require.Equal(t, 42, dst.Value)
+	require.Error(t, zero.Unmarshal(other, &dst))
+}
+
+func TestDecoderUnmarshalWithRegistry(t *testing.T) {
+	t.Parallel()
+
+	type label string
+	type row struct {
+		Label label
+		Data  []byte
+	}
+	reg := NewRegistry()
+	reg.RegisterTypeDecoder(reflect.TypeOf(label("")), ValueDecoderFunc(func(_ DecodeContext, r ValueReader, v reflect.Value) error {
+		s, err := r.ReadString()
+		if err != nil {
+			return err
+		}
+		v.SetString("custom-" + s)
+		return nil
+	}))
+	raw, err := Marshal(row{"abc", []byte{3, 5, 7}})
+	require.NoError(t, err)
+	dec := NewDecoder(nil)
+	dec.SetRegistry(reg)
+	var dst row
+	require.NoError(t, dec.Unmarshal(raw, &dst))
+	require.Equal(t, row{"custom-abc", []byte{3, 5, 7}}, dst)
+	require.NoError(t, Unmarshal(raw, &dst))
+	require.Equal(t, label("abc"), dst.Label)
+}

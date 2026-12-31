@@ -34,8 +34,7 @@ type Cursor struct {
 	bc               batchCursor
 	batch            *bsoncore.Iterator
 	batchLength      int
-	bsonOpts         *options.BSONOptions
-	registry         *bson.Registry
+	decoder          *bson.Decoder
 	clientSession    *session.Client
 	clientTimeout    time.Duration
 	hasClientTimeout bool
@@ -89,8 +88,7 @@ func newCursorWithSession(
 
 	c := &Cursor{
 		bc:               bc,
-		bsonOpts:         bsonOpts,
-		registry:         registry,
+		decoder:          getDecoder(bsonOpts, registry),
 		clientSession:    clientSession,
 		clientTimeout:    cursorOpts.clientTimeout,
 		hasClientTimeout: cursorOpts.hasClientTimeout,
@@ -152,9 +150,9 @@ func NewCursorFromDocuments(documents []any, preloadedErr error, registry *bson.
 	}
 
 	c := &Cursor{
-		bc:       driver.NewBatchCursorFromList(bsoncore.BuildArray(nil, values...)),
-		registry: registry,
-		err:      preloadedErr,
+		bc:      driver.NewBatchCursorFromList(bsoncore.BuildArray(nil, values...)),
+		decoder: getDecoder(nil, registry),
+		err:     preloadedErr,
 	}
 
 	// Initialize batch and batchLength here. The underlying batch cursor will be preloaded with the
@@ -303,12 +301,8 @@ func (c *Cursor) next(ctx context.Context, nonBlocking bool) bool {
 	}
 }
 
-func getDecoder(
-	data []byte,
-	opts *options.BSONOptions,
-	reg *bson.Registry,
-) *bson.Decoder {
-	dec := bson.NewDecoder(bson.NewDocumentReader(bytes.NewReader(data)))
+func getDecoder(opts *options.BSONOptions, reg *bson.Registry) *bson.Decoder {
+	dec := bson.NewDecoder(nil)
 
 	if opts != nil {
 		if opts.AllowTruncatingDoubles {
@@ -350,9 +344,10 @@ func getDecoder(
 // Decode will unmarshal the current document into val and return any errors from the unmarshalling process without any
 // modification. If val is nil or is a typed nil, an error will be returned.
 func (c *Cursor) Decode(val any) error {
-	dec := getDecoder(c.Current, c.bsonOpts, c.registry)
-
-	return dec.Decode(val)
+	if c.decoder == nil {
+		return bson.Unmarshal(c.Current, val)
+	}
+	return c.decoder.Unmarshal(c.Current, val)
 }
 
 // Err returns the last error seen by the Cursor, or nil if no error has occurred.
@@ -442,9 +437,7 @@ func (c *Cursor) addFromBatch(sliceVal reflect.Value, elemType reflect.Type, bat
 		}
 
 		currElem := sliceVal.Index(index).Addr().Interface()
-		dec := getDecoder(doc, c.bsonOpts, c.registry)
-		err = dec.Decode(currElem)
-		if err != nil {
+		if err := c.decoder.Unmarshal(doc, currElem); err != nil {
 			return sliceVal, index, err
 		}
 

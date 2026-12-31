@@ -258,9 +258,9 @@ func (dr *DistinctResult) Decode(v any) error {
 			Data: dr.arr,
 		}).Build()
 
-	dec := getDecoder(doc, dr.bsonOpts, dr.reg)
+	dec := getDecoder(dr.bsonOpts, dr.reg)
 
-	return dec.Decode(&struct{ Arr any }{Arr: v})
+	return dec.Unmarshal(doc, &struct{ Arr any }{Arr: v})
 }
 
 // Err provides a way to check for query errors without calling Decode. Err

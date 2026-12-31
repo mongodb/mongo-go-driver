@@ -588,8 +588,8 @@ func (cs *ChangeStream) Decode(val any) error {
 		return ErrNilCursor
 	}
 
-	dec := getDecoder(cs.Current, cs.bsonOpts, cs.registry)
-	return dec.Decode(val)
+	dec := getDecoder(cs.bsonOpts, cs.registry)
+	return dec.Unmarshal(cs.Current, val)
 }
 
 // Err returns the last error seen by the change stream, or nil if no errors has occurred.

@@ -82,9 +82,9 @@ func (sr *SingleResult) Decode(v any) error {
 		return sr.err
 	}
 
-	dec := getDecoder(sr.rdr, sr.bsonOpts, sr.reg)
+	dec := getDecoder(sr.bsonOpts, sr.reg)
 
-	return dec.Decode(v)
+	return dec.Unmarshal(sr.rdr, v)
 }
 
 // Raw returns the document represented by this SingleResult as a bson.Raw. If

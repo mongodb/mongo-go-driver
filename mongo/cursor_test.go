@@ -104,6 +104,12 @@ func (tbc *testBatchCursor) SetMaxAwaitTime(time.Duration) {}
 func (tbc *testBatchCursor) MaxAwaitTime() *time.Duration  { return nil }
 
 func TestCursor(t *testing.T) {
+	t.Run("Decode on empty cursor", func(t *testing.T) {
+		var doc bson.D
+		err := newEmptyCursor().Decode(&doc)
+		require.Error(t, err)
+	})
+
 	t.Run("TestAll", func(t *testing.T) {
 		t.Run("errors if argument is not pointer to slice", func(t *testing.T) {
 			cursor, err := newCursor(newTestBatchCursor(1, 5), nil, nil)
@@ -323,7 +329,7 @@ func TestGetDecoder(t *testing.T) {
 			require.Equal(t, ctxT, wantCtx.Type())
 
 			optsV.FieldByIndex(f.Index).SetBool(true)
-			gotDec := getDecoder(nil, &opts, nil)
+			gotDec := getDecoder(&opts, nil)
 			gotCtx := reflect.ValueOf(gotDec).Elem().Field(0)
 			require.Equal(t, ctxT, gotCtx.Type())
 

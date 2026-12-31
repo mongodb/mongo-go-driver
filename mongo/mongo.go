@@ -152,8 +152,8 @@ func ensureID(
 		var id struct {
 			ID any `bson:"_id"`
 		}
-		dec := getDecoder(doc, bsonOpts, reg)
-		err = dec.Decode(&id)
+		dec := getDecoder(bsonOpts, reg)
+		err = dec.Unmarshal(doc, &id)
 		if err != nil {
 			return nil, nil, fmt.Errorf("error unmarshaling BSON document: %w", err)
 		}

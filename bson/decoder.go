@@ -76,6 +76,26 @@ func (d *Decoder) Decode(val any) error {
 	return decoder.DecodeValue(d.dc, d.vr, rval)
 }
 
+// Unmarshal decodes one complete BSON document using the decoder's options
+// and registry without consuming or replacing its stream. The zero value
+// of Decoder uses the default registry for Unmarshal.
+func (d Decoder) Unmarshal(data []byte, val any) error {
+	vr := getBufferedDocumentReader(data)
+	defer putBufferedDocumentReader(vr)
+
+	if l, err := vr.peekLength(); err != nil {
+		return err
+	} else if int(l) != len(data) {
+		return fmt.Errorf("invalid document length")
+	}
+
+	if d.dc.Registry == nil {
+		d.dc.Registry = defaultRegistry
+	}
+	d.vr = vr
+	return d.Decode(val)
+}
+
 // Reset will reset the state of the decoder, using the same *DecodeContext used in
 // the original construction but using vr for reading.
 func (d *Decoder) Reset(vr ValueReader) {
