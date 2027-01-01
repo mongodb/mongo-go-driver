@@ -7,6 +7,7 @@
 package topology
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/internal/assert"
+	"go.mongodb.org/mongo-driver/v2/internal/logger"
 	"go.mongodb.org/mongo-driver/v2/internal/require"
 	"go.mongodb.org/mongo-driver/v2/internal/serverselector"
 	"go.mongodb.org/mongo-driver/v2/internal/spectest"
@@ -635,6 +637,89 @@ func TestTopologyConstruction(t *testing.T) {
 					"expected topo.pollingRequired to be %v, got %v", tc.pollingRequired, topo.pollingRequired)
 			})
 		}
+	})
+}
+
+func TestTopologyUnknownURIOptions(t *testing.T) {
+	t.Setenv("MONGODB_LOG_ALL", "off")
+	t.Setenv("MONGODB_LOG_TOPOLOGY", "off")
+
+	for _, tc := range []struct {
+		name    string
+		uri     string
+		level   options.LogLevel
+		offsets []int
+	}{
+		{
+			name:    "unknown option",
+			uri:     "mongodb://localhost/?unknown=value",
+			level:   options.LogLevelInfo,
+			offsets: []int{0},
+		},
+		{
+			name:    "after a supported option",
+			uri:     "mongodb://localhost/?appName=example&unknown=value",
+			level:   options.LogLevelInfo,
+			offsets: []int{16},
+		},
+		{
+			name:    "multiple unknown options",
+			uri:     "mongodb://localhost/?first=value&second=value",
+			level:   options.LogLevelInfo,
+			offsets: []int{0, 12},
+		},
+		{
+			name:    "repeated unknown option",
+			uri:     "mongodb://localhost/?unknown=first&UNKNOWN=second",
+			level:   options.LogLevelInfo,
+			offsets: []int{0},
+		},
+		{
+			name:  "supported options",
+			uri:   "mongodb://localhost/?appName=test&retryReads=true",
+			level: options.LogLevelInfo,
+		},
+		{
+			name: "logging disabled",
+			uri:  "mongodb://localhost/?unknown=value",
+		},
+		{
+			name:    "credentials in unknown keys and values",
+			uri:     "mongodb://username:password@localhost/?proxyPasswordsecret=secretValue",
+			level:   options.LogLevelInfo,
+			offsets: []int{0},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			loggerOpts := options.Logger().
+				SetSink(logger.NewIOSink(&buf)).
+				SetComponentLevel(options.LogComponentTopology, tc.level)
+			cfg, err := NewConfig(options.Client().ApplyURI(tc.uri).SetLoggerOptions(loggerOpts), nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, cfg.logger.Close()) })
+
+			topo, err := New(cfg)
+			require.NoError(t, err)
+
+			dec := json.NewDecoder(&buf)
+			for _, offset := range tc.offsets {
+				var msg map[string]any
+				require.NoError(t, dec.Decode(&msg))
+				assert.Equal(t, "Unsupported connection string option ignored", msg[logger.KeyMessage])
+				assert.Equal(t, topo.id.Hex(), msg[logger.KeyTopologyID])
+				assert.Contains(t, msg, logger.KeyTimestamp)
+				assert.Equal(t, float64(offset), msg["queryOffset"])
+				// Only fixed diagnostics and generated metadata may be logged.
+				assert.Len(t, msg, 4)
+			}
+			assert.False(t, dec.More(), "unexpected log messages")
+		})
+	}
+
+	t.Run("no logger", func(t *testing.T) {
+		_, err := New(&Config{URI: "mongodb://localhost/?unknown=value"})
+		require.NoError(t, err)
 	})
 }
 

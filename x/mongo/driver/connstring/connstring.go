@@ -562,6 +562,12 @@ type ConnString struct {
 
 	Options        map[string][]string
 	UnknownOptions map[string][]string
+
+	// UnknownOptionOffsets contains the zero-based byte offset of the first
+	// occurrence of each unknown option in the original URI query, excluding
+	// the leading '?'. Offsets are listed in query order, and option names are
+	// compared case-insensitively.
+	UnknownOptionOffsets []int
 }
 
 func (u *ConnString) String() string {
@@ -693,10 +699,15 @@ func (u *ConnString) setDefaultAuthParams(dbName string) error {
 	return nil
 }
 
-func (u *ConnString) addOptions(connectionArgPairs []string) error {
+type connectionOption struct {
+	pair        string
+	queryOffset int // -1 for options from TXT records.
+}
+
+func (u *ConnString) addOptions(connectionArgPairs []connectionOption) error {
 	var tlsssl *bool // used to determine if tls and ssl options are both specified and set differently.
-	for _, pair := range connectionArgPairs {
-		kv := strings.SplitN(pair, "=", 2)
+	for _, option := range connectionArgPairs {
+		kv := strings.SplitN(option.pair, "=", 2)
 		if len(kv) != 2 || kv[0] == "" {
 			if len(kv) != 2 {
 				return optionError{reason: "must be a key=value pair"}
@@ -1097,6 +1108,9 @@ func (u *ConnString) addOptions(connectionArgPairs []string) error {
 			if u.UnknownOptions == nil {
 				u.UnknownOptions = make(map[string][]string)
 			}
+			if _, seen := u.UnknownOptions[lowerKey]; !seen && option.queryOffset >= 0 {
+				u.UnknownOptionOffsets = append(u.UnknownOptionOffsets, option.queryOffset)
+			}
 			u.UnknownOptions[lowerKey] = append(u.UnknownOptions[lowerKey], value)
 		}
 
@@ -1418,8 +1432,10 @@ func (p *parser) parse(original string) (*ConnString, error) {
 	}
 
 	// add connection arguments from URI and TXT records to connstring
-	connectionArgPairs := make([]string, 0, len(connectionArgsFromTXT)+len(connectionArgsFromQueryString))
-	connectionArgPairs = append(connectionArgPairs, connectionArgsFromTXT...)
+	connectionArgPairs := make([]connectionOption, 0, len(connectionArgsFromTXT)+len(connectionArgsFromQueryString))
+	for _, pair := range connectionArgsFromTXT {
+		connectionArgPairs = append(connectionArgPairs, connectionOption{pair: pair, queryOffset: -1})
+	}
 	connectionArgPairs = append(connectionArgPairs, connectionArgsFromQueryString...)
 
 	err = connStr.addOptions(connectionArgPairs)
@@ -1492,7 +1508,7 @@ func IsValidServerMonitoringMode(mode string) bool {
 		mode == ServerMonitoringModePoll
 }
 
-func extractQueryArgsFromURI(uri string) ([]string, error) {
+func extractQueryArgsFromURI(uri string) ([]connectionOption, error) {
 	if len(uri) == 0 {
 		return nil, nil
 	}
@@ -1505,7 +1521,18 @@ func extractQueryArgsFromURI(uri string) ([]string, error) {
 	if len(uri) == 0 {
 		return nil, nil
 	}
-	return strings.FieldsFunc(uri, func(r rune) bool { return r == ';' || r == '&' }), nil
+	var options []connectionOption
+	start := 0
+	for i := 0; i <= len(uri); i++ {
+		if i < len(uri) && uri[i] != ';' && uri[i] != '&' {
+			continue
+		}
+		if i > start {
+			options = append(options, connectionOption{pair: uri[start:i], queryOffset: start})
+		}
+		start = i + 1
+	}
+	return options, nil
 }
 
 type extractedDatabase struct {
