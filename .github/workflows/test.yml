@@ -20,3 +20,15 @@ jobs:
         with:
           go-version: "stable"
       - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd #v3.0.1
+  markdown_link_check:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 #v7.1.0
+      - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd #v3.0.1
+        with:
+          extra_args: --all-files --hook-stage manual markdown-link-check
+      - name: Report link check warning
+        if: failure()
+        run: echo "::warning::Markdown link checking failed. See the job logs for details."
