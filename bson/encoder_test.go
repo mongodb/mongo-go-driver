@@ -149,6 +149,11 @@ func TestEncoderConfiguration(t *testing.T) {
 		MyString string
 	}
 
+	type omitEmptyNested struct {
+		A int32
+		B string
+	}
+
 	testCases := []struct {
 		description string
 		configure   func(*Encoder)
@@ -284,6 +289,36 @@ func TestEncoderConfiguration(t *testing.T) {
 				Zero: zeroTest{true},
 			},
 			want: bsoncore.NewDocumentBuilder().Build(),
+		},
+		// Test that OmitEmpty also omits empty values from nested structs, including structs
+		// reached through a pointer or a slice.
+		{
+			description: "OmitEmpty with nested struct",
+			configure: func(enc *Encoder) {
+				enc.OmitEmpty()
+			},
+			input: struct {
+				Nested    omitEmptyNested
+				NestedPtr *omitEmptyNested
+				Slice     []omitEmptyNested
+			}{
+				Nested:    omitEmptyNested{A: 1},
+				NestedPtr: &omitEmptyNested{B: "b"},
+				Slice:     []omitEmptyNested{{A: 2}},
+			},
+			want: bsoncore.NewDocumentBuilder().
+				AppendDocument("nested", bsoncore.NewDocumentBuilder().
+					AppendInt32("a", 1).
+					Build()).
+				AppendDocument("nestedptr", bsoncore.NewDocumentBuilder().
+					AppendString("b", "b").
+					Build()).
+				AppendArray("slice", bsoncore.NewArrayBuilder().
+					AppendDocument(bsoncore.NewDocumentBuilder().
+						AppendInt32("a", 2).
+						Build()).
+					Build()).
+				Build(),
 		},
 		// Test that UseJSONStructTags causes the Encoder to fall back to "json" struct tags if
 		// "bson" struct tags are not available.
