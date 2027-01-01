@@ -1181,6 +1181,15 @@ func TestApplyURI(t *testing.T) {
 			},
 		},
 		{
+			name: "ServerMonitoringMode",
+			uri:  "mongodb://localhost/?serverMonitoringMode=poll",
+			wantopts: &ClientOptions{
+				Hosts:                []string{"localhost"},
+				ServerMonitoringMode: ptrutil.Ptr[string](ServerMonitoringModePoll),
+				err:                  nil,
+			},
+		},
+		{
 			name: "ServerSelectionTimeout",
 			uri:  "mongodb://localhost/?serverSelectionTimeoutMS=45000",
 			wantopts: &ClientOptions{

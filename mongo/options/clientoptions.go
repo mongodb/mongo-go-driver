@@ -510,6 +510,10 @@ func setURIOpts(uri string, opts *ClientOptions) error {
 		opts.ReplicaSet = &connString.ReplicaSet
 	}
 
+	if connString.ServerMonitoringMode != "" {
+		opts.ServerMonitoringMode = &connString.ServerMonitoringMode
+	}
+
 	if connString.ServerSelectionTimeoutSet {
 		opts.ServerSelectionTimeout = &connString.ServerSelectionTimeout
 	}
