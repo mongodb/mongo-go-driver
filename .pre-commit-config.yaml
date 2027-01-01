@@ -43,11 +43,9 @@ repos:
     hooks:
       - id: markdown-link-check
         exclude: ^(vendor)
-        # Override the entrypoint to catch failures and exit with 0
-        entry: bash -c 'markdown-link-check "$@" || true' --
-        # Split args into separate string elements
+        # Run separately in CI so unavailable sites do not block commits.
+        stages: [manual]
         args: ["-a", "200,206,429"]
-        # TODO(GODRIVER-4005): Print the output even when the hook technically passes
         verbose: true
   - repo: local
     hooks:
