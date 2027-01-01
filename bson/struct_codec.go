@@ -175,6 +175,7 @@ func (sc *structCodec) EncodeValue(ec EncodeContext, vw ValueWriter, val reflect
 			nilSliceAsEmpty:         ec.nilSliceAsEmpty,
 			nilByteSliceAsEmpty:     ec.nilByteSliceAsEmpty,
 			omitZeroStruct:          ec.omitZeroStruct,
+			omitEmpty:               ec.omitEmpty,
 			useJSONStructTags:       ec.useJSONStructTags,
 		}
 		err = encoder.EncodeValue(ectx, vw2, rv)
