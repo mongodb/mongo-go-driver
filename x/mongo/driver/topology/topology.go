@@ -162,6 +162,14 @@ func New(cfg *Config) (*Topology, error) {
 		}
 		t.pollingRequired = (connStr.Scheme == connstring.SchemeMongoDBSRV) && !t.cfg.LoadBalanced
 		t.hosts = connStr.RawHosts
+
+		if mustLogTopologyMessage(t, logger.LevelInfo) {
+			// Warning severity maps to info in the driver's logger. Unknown keys
+			// and values may contain credentials, so neither can be logged.
+			for _, offset := range connStr.UnknownOptionOffsets {
+				logTopologyMessage(t, logger.LevelInfo, "Unsupported connection string option ignored", "queryOffset", offset)
+			}
+		}
 	}
 
 	t.publishTopologyOpeningEvent()
